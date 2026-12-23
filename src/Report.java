@@ -78,7 +78,7 @@ final class Report {
         return "Ошибка обработки";
     }
     synchronized String summary(int found){
-        StringBuilder s=new StringBuilder("TT2TG 0.3.3 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
+        StringBuilder s=new StringBuilder("TT2TG 0.3.4 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
         s.append("Найдено ").append(found).append(" · превью загружено ").append(loaded.size())
             .append(" · ошибок ").append(failed.size())
             .append(" · без результата ").append(Math.max(0,found-loaded.size()-failed.size()))

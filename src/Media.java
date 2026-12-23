@@ -226,6 +226,25 @@ final class Media {
         return b;
     }
 
+    // Compare full decoded static images, never thumbnails or the first frame of a video.
+    static boolean samePixels(byte[] left,byte[] right){
+        if(left.length<20||right.length<20||!"webp".equals(type(left))||!"webp".equals(type(right))||
+            moving(left)||moving(right))return false;
+        Bitmap a=null,b=null;
+        try{
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(left,0,left.length,bounds);
+            int w=bounds.outWidth,h=bounds.outHeight;
+            if(w<=0||h<=0||w>512||h>512)return false;
+            BitmapFactory.decodeByteArray(right,0,right.length,bounds);
+            if(w!=bounds.outWidth||h!=bounds.outHeight)return false;
+            a=bitmap(left,512);b=bitmap(right,512);
+            return a.sameAs(b);
+        }catch(IOException|RuntimeException e){return false;}
+        finally{if(a!=null)a.recycle();if(b!=null)b.recycle();}
+    }
+
     static byte[] sticker(byte[] data) throws IOException {
         if(moving(data)) throw new IOException();
         Bitmap b=bitmap(data,512);

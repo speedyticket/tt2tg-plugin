@@ -224,7 +224,10 @@ class Bot {
         return (HttpsURLConnection)new URL("https://api.telegram.org/file/bot"+secret+"/"+path).openConnection();
     }
     // A reference obtained from Telegram is resolved only on the Bot API host.
-    String stickerHash(String file,String unique)throws Exception{
+    byte[] stickerBytes(String file,String unique)throws Exception{
+        return downloadSticker(file,unique,false);
+    }
+    byte[] downloadSticker(String file,String unique,boolean thumbnail)throws Exception{
         JSONObject meta=(JSONObject)request("getFile",args("file_id",file),null);
         if(!unique.equals(History.identifier(meta,"file_unique_id")))
             throw new Problem(0,"getFile · другой идентификатор файла");
@@ -241,9 +244,10 @@ class Bot {
             if(status!=200)throw new Problem(status,"Сверка файла · HTTP "+status);
             byte[] bytes=Media.read(c.getInputStream(),limit);
             String type=Media.type(bytes);
-            if(!("webp".equals(type)||"webm".equals(type))||meta.optLong("file_size",bytes.length)!=bytes.length)
+            boolean allowed="webp".equals(type)||"webm".equals(type)||thumbnail&&("jpg".equals(type)||"png".equals(type));
+            if(!allowed||meta.optLong("file_size",bytes.length)!=bytes.length)
                 throw new Problem(0,"Сверка файла · неверный размер или формат");
-            return Media.hash(bytes);
+            return bytes;
         }catch(Problem e){throw e;}
         catch(Exception e){throw new Problem(0,"Сверка файла · "+Report.reason(e));}
         finally{if(c!=null)try{c.disconnect();}catch(RuntimeException ignored){}}

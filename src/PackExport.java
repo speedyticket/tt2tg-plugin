@@ -17,6 +17,7 @@ final class PackExport {
     private final StringBuilder trace=new StringBuilder();
     private final Map<Integer,String> added=new LinkedHashMap<>();
     private final Map<Integer,String> duplicates=new LinkedHashMap<>();
+    private final Set<Integer> held=new LinkedHashSet<>();
     private final int selected;
     private int before=-1,after=-1,uploads,accepted,created;
     private boolean uncertain;
@@ -60,12 +61,19 @@ final class PackExport {
         before=after;
         return !uncertain;
     }
+    int heldCount(){return held.size();}
     boolean known(int index,String id){
+        if(history.review(id)!=null){
+            held.add(index);note(index,"Ждёт сверки · повторная отправка исключена");return false;
+        }
         if(!history.known(id)||history.removed(id))return false;
         duplicates.put(index,id);note(index,"Дубликат · подтверждённая история");
         return true;
     }
     boolean sameSource(int index,String id,String hash)throws Exception{
+        if(history.waitingHash(hash)){
+            held.add(index);note(index,"Тот же файл уже ждёт сверки");return true;
+        }
         String unique=history.duplicate(hash);
         if(unique==null)return false;
         duplicate(index,id,hash,unique,"совпадает исходный файл");
@@ -76,6 +84,9 @@ final class PackExport {
         duplicates.put(index,id);note(index,"Дубликат · "+reason);
     }
     void send(int index,String id,String hash,byte[] media,String emoji,java.util.function.BooleanSupplier stopped)throws Exception{
+        if(history.review(id)!=null||history.waitingHash(hash)){
+            held.add(index);note(index,"Повтор до сверки исключён");return;
+        }
         if(uncertain||history.data.has("pending"))throw new Bot.Problem(0,"Сначала обновите состав");
         JSONObject upload=bot.upload(owner,media);
         uploads++;
@@ -97,8 +108,10 @@ final class PackExport {
         store.save(false);
         uncertain=true;
         after=-1;
+        boolean acknowledged=false;
         try{
             bot.publish(owner,name,title,file,emoji,video);
+            acknowledged=title==null;
             if(title==null){accepted++;note(index,"addStickerToSet · true");}
             else{created++;note(index,"createNewStickerSet · true");}
         }catch(Bot.Problem e){
@@ -112,7 +125,8 @@ final class PackExport {
         }
         title=null;
         int attempt=0;
-        Set<String> checked=new HashSet<>();
+        History.Check check=new History.Check();
+        String lastCandidate=null;
         for(int ms:new int[]{0,400,900,1800}){
             if(ms>0)delay.waitFor(ms);
             try{
@@ -122,11 +136,21 @@ final class PackExport {
                 continue;
             }
             if(history.count<=prior){
+                lastCandidate=null;
                 note(index,history.contains(unique,file)?"Файл найден без роста набора · нужна сверка":"Количество не выросло, файл не найден");
                 continue;
             }
-            if(!history.reconcile(bot,checked)){
+            if(!history.reconcile(bot,check)){
                 note(index,history.verification);
+                String current=history.candidate(history.data.optJSONObject("pending"));
+                if(acknowledged&&!check.blocked&&current!=null&&current.equals(lastCandidate)
+                    &&(check.compared.contains(current)||check.failures>=2)&&history.defer()){
+                    held.add(index);uncertain=false;
+                    note(index,"Требуется сверка · продолжаю со следующим стикером");
+                    store.save(false);
+                    return;
+                }
+                lastCandidate=current;
                 continue;
             }
             uncertain=false;
@@ -141,7 +165,7 @@ final class PackExport {
     void fail(int index,Exception e){
         error=reason(e);note(index,error);
     }
-    boolean skipped(int index){return duplicates.containsKey(index);}
+    boolean skipped(int index){return duplicates.containsKey(index)||held.contains(index);}
     boolean full(){return !review&&history.count>=History.LIMIT;}
     boolean done(int index){
         String id=added.containsKey(index)?added.get(index):duplicates.get(index);
@@ -152,14 +176,15 @@ final class PackExport {
         for(int index:items.keySet())if(done(index))n++;
         return n;
     }
-    private int unresolved(){return (uncertain?1:0)+added.size()-present(added);}
+    private int unresolved(){return held.size()+(uncertain?1:0)+added.size()-present(added);}
     private static String number(int n){return n<0?"нет данных":String.valueOf(n);}
     String summary(){
         int n=present(added);
         if(creationFailure!=null)return "Набор не создан. "+creationFailure.getMessage()+
             "\nВыбор сохранён · "+selected+".";
-        String result=n>0?"Состав подтверждён Telegram. Добавлено "+n+".":"";
-        if(unresolved()>0)result+="\nНе подтверждено "+unresolved()+". Проверьте набор.";
+        String result="Telegram принял запросов на добавление · "+accepted+
+            (created>0?"\nСоздано наборов · "+created:"")+(n>0?"\nДобавлено "+n+". Совпадение подтверждено.":"");
+        if(unresolved()>0)result+="\nНе подтверждено "+unresolved()+". Откройте «Сверить вручную».";
         if(after>=0&&before>=0)result+="\nВ наборе было "+before+", теперь "+after+".";
         else result+="\nИтоговый состав неизвестен.";
         result+="\nВыбрано "+selected+" · дубликаты "+present(duplicates);
@@ -168,7 +193,7 @@ final class PackExport {
         if(review)result="Только сверка. Совпало "+present(duplicates)+" из "+selected+
             ". Без публикаций."+(remaining>0?" Проверьте выделенные стикеры вручную.":"");
         if(!error.isEmpty())result+="\n"+error;
-        if(n>0)result+="\nЕсли в Telegram виден старый состав, откройте набор позже.";
+        if(n>0||!held.isEmpty())result+="\nСравните «Состав с сервера» с набором по его ссылке.";
         return result.trim();
     }
     String diagnostics(){

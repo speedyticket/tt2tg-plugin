@@ -358,7 +358,7 @@ final class Panel {
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
             "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.3":prefs.getString("profile","")+
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.4":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -530,10 +530,12 @@ final class Panel {
         label(p,details(history.data,name),16);
         ScrollView scroll=new ScrollView(a);scroll.addView(p);
         AlertDialog d=Dark.menu(a).setView(scroll).setNegativeButton("Закрыть",null).create();
+        button(p,"Состав с сервера",()->{d.dismiss();new ServerView(this).show();}).setTextColor(PINK);
         button(p,"Обновить",()->{d.dismiss();sync(false,true);});
         button(p,"Открыть в Telegram",()->link(name,false));
-        if(history.data.has("pending")){
-            button(p,"Сверить вручную",()->{d.dismiss();pending(history,name).run();});
+        if(history.needsReview()){
+            int n=history.reviews().size()+(history.data.has("pending")?1:0);
+            button(p,"Сверить вручную · "+n,()->{d.dismiss();new ServerView(this).review();});
         }
         button(p,"Выбрать новые",()->{d.dismiss();sync(true);});
         button(p,"Скопировать ссылку",()->link(name,true));
@@ -549,7 +551,7 @@ final class Panel {
                         int mode=ClipPolicy.read(prefs);
                         task("Сверяю историю…",()->{
                             PackExport run=operation(bot(),history,name,null,old.size(),true);
-                            if(!prepare(run))return pending(history,name);
+                            if(!prepare(run))return ()->new ServerView(this).review();
                             return publish(run,old,"",mode);
                         });
                     });
@@ -621,7 +623,7 @@ final class Panel {
                 status.setText(certain?"В наборе "+history.count+" из "+History.LIMIT:"Осталась неподтверждённая операция. Сверьте набор");
                 if(previous!=null&&certain)status.setText("Стикер подтверждён · повторная отправка не нужна");
                 if(showPack)packMenu();
-                else if(!certain)pending(history,name).run();
+                else if(!certain)new ServerView(this).review();
             };
         });
     }
@@ -655,35 +657,6 @@ final class Panel {
             if(run.prepare())return true;
             plugin.lastExport=run.diagnostics();return false;
         }catch(Exception e){run.fail(0,e);plugin.lastExport=run.diagnostics();throw e;}
-    }
-    Runnable pending(History h,String set){
-        return ()->{
-            JSONObject op=h.data.optJSONObject("pending");
-            if(op==null)return;
-            String id=op.optString("id");
-            LinearLayout p=column();
-            label(p,set+"\nОбновите состав или сравните стикер с набором в Telegram.",15);
-            for(Favourites f:all)if(f.id.equals(id)){
-                Bitmap tile=gallery.library.thumbs.get(f.key);
-                if(tile!=null){
-                    ImageView preview=new ImageView(a);
-                    preview.setImageBitmap(tile);p.addView(preview,-1,dp(100));
-                }
-                Integer index=numbers.get(id);
-                label(p,index==null?"Стикер сейчас не выделен":"Стикер №"+index+" в текущем выборе",14);
-                break;
-            }
-            button(p,"Открыть в Telegram",()->link(set,false));
-            label(p,"После проверки снимите блокировку. Плагин исключит этот стикер из выделения и автовыбора без отметки об успешной отправке. Если его нет в наборе, выберите его заново в разделе «Все».",14);
-            ask("Сверьте набор",null,p,"Снять блокировку",()->task("Сохраняю…",()->{
-                h.skipPending(op);
-                try{save();}catch(Exception e){h.data.remove("skip:"+id);h.data.put("pending",op);throw e;}
-                return ()->{
-                    selected.removeIf(f->f.id.equals(id));mark();
-                    status.setText("Блокировка снята · выбрано "+selected.size());
-                };
-            }));
-        };
     }
     void conflict(String set,String title,String emoji,JSONObject remote){
         String key=existing(set);
@@ -762,7 +735,7 @@ final class Panel {
                     }
                     History h=create?new History(new JSONObject().put("title",label)):history;
                     PackExport run=operation(client,h,set,label,batch.size(),false);
-                    try{if(!prepare(run))return pending(h,set);}
+                    try{if(!prepare(run))return ()->new ServerView(this).review();}
                     catch(Bot.Problem e){
                         if(!create&&e.issue==Bot.Issue.MISSING)return ()->missing(set);
                         throw e;
@@ -775,17 +748,19 @@ final class Panel {
                         else if(h.legacy(id))legacy++;
                     }
                     int free=History.LIMIT-h.count;
-                    int remaining=batch.size()-known;
+                    int remaining=batch.size()-known-run.heldCount();
                     if(remaining==0){
                         plugin.lastExport=run.diagnostics();
+                        if(run.heldCount()>0)return ()->new ServerView(this).review();
                         return ()->{selected.removeAll(batch);apply();status.setText("Уже в наборе · "+batch.size());};
                     }
                     if(free<=0){
                         run.note(0,"Набор заполнен");plugin.lastExport=run.diagnostics();
-                        batch.removeIf(f->h.known(f.id)&&!h.removed(f.id));
+                        batch.removeIf(f->h.review(f.id)!=null||(h.known(f.id)&&!h.removed(f.id)));
                         return ()->ask("Набор заполнен","Создать следующий?",null,"Создать",()->nextPack(h,batch));
                     }
                     String summary=(create?"t.me/addstickers/"+set+"\n":"")+"К проверке "+remaining+" · уже есть "+known+" · свободно "+free+
+                        (run.heldCount()>0?"\nЖдут сверки, повторно не отправятся · "+run.heldCount():"")+
                         (removed>0?"\nПовторно выбраны удалённые вручную · "+removed:"")+
                         (legacy>0?"\nИз старой истории · "+legacy+". Файлы будут сверены заново. Отсутствующие могут вернуться в набор.":"")+
                         (remaining>free?"\nОстаток можно поместить в следующий набор отдельно.":"");
@@ -853,13 +828,14 @@ final class Panel {
                 run.send(index,f.id,hash,converted,emoji,()->stop);
             }catch(Exception e){run.fail(index,e);i++;break;}
         }
-        for(int j=i;j<batch.size();j++)if(!run.skipped(j+1))
-            run.note(j+1,stop?"Остановлено":run.full()?"Набор заполнен":"Очередь прервана");
+        int rest=0;
+        for(int j=i;j<batch.size();j++)if(!run.skipped(j+1))rest++;
+        if(rest>0)run.note(0,(stop?"Остановлено":run.full()?"Набор заполнен":"Очередь прервана")+" · не обработано "+rest);
         List<Favourites> done=new ArrayList<>();
         for(int j=0;j<batch.size();j++)if(run.done(j+1))done.add(batch.get(j));
         plugin.lastExport=run.diagnostics();
         String summary=run.summary();
-        boolean more=!stop&&run.full()&&done.size()<batch.size()&&!h.data.has("pending");
+        boolean more=!stop&&run.full()&&done.size()<batch.size()&&!h.needsReview();
         return ()->{
             selected.removeAll(done);mark();status.setText(summary);
             if(run.creationFailure!=null){
@@ -869,7 +845,7 @@ final class Panel {
             }else if(sets.has(run.name)){
                 choose(run.name);
                 if(more)ask("Разбить на части?",summary,null,"Следующий набор",()->nextPack(h,selected));
-                else ask("Telegram",summary,null,"Открыть набор",()->link(run.name,false));
+                else ask("Telegram",summary,null,"Состав с сервера",()->new ServerView(this).show());
             }else ask("Telegram",summary,null,null,null);
         };
     }

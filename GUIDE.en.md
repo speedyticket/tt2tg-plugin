@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.3 over 0.3.2 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.4 over 0.3.3 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -42,11 +42,12 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 - Format filters inspect unknown originals automatically, which uses bandwidth. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
 - **Settings → Отключить и удалить данные** removes local preferences and history. Downloads and Telegram sets remain. Install updates over the existing plugin with the same ID, `speedyticket.tt2tg`, and check settings after restarting.
 
-## If a new pack stops at one sticker
+## If the Telegram client shows an old pack
 
-1. Keep the local history and tap **Наборы → your pack → Обновить**. Wait for verification. This never repeats publication.
-2. If the warning persists, tap **Сверить вручную → Открыть в Telegram** and compare the sticker. **Снять блокировку** excludes it from both the selection and automatic selection without recording a successful export.
-3. Review the selection. After restarting, select the desired stickers again. If the skipped item is missing, select it under **Все**. Tap **В Telegram** and verify the existing pack address before publishing.
+1. Keep your local history. Open **Наборы → your pack → Состав с сервера** and check the short name and count. TT2TG reads the list and previews directly from Telegram. The last page opens first. Videos appear as still frames.
+2. If the client shows fewer stickers, copy the link from that screen and open it in a different Telegram client. Multiple packs can share a title. Keep the existing set.
+3. Tap **Сверить вручную** to compare unresolved uploads with the indicated pack positions. Tap **Это один и тот же стикер** only for a clear match. Check video playback in Telegram as well. **Пропустить без подтверждения** excludes the item from automatic selection. Select it again from **Все** if needed.
+4. After restarting, select the remaining stickers and check the destination before publishing. Confirmed and deferred items are excluded from repeated sends. An uncertain write without a match or a missing count increase pauses the queue for review.
 
 ## Removing one pack
 

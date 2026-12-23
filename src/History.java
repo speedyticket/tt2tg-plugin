@@ -6,8 +6,8 @@ import org.json.*;
 final class History {
     static final int LIMIT=120;
     final JSONObject data;
-    private final Map<String,String> files=new HashMap<>();
-    private final Set<String> live=new HashSet<>();
+    private final Map<String,String> files=new LinkedHashMap<>();
+    private final Set<String> live=new LinkedHashSet<>();
     int count;
     String verification="";
     History(JSONObject data){this.data=data;}
@@ -23,7 +23,7 @@ final class History {
             throw new Bot.Problem(0,"Telegram вернул другой набор");
         if(!"regular".equals(pack.getString("sticker_type"))) throw new Bot.Problem(400,"Нужен обычный стикерпак");
         JSONArray stickers=pack.getJSONArray("stickers");
-        Map<String,String> snapshot=new HashMap<>();
+        Map<String,String> snapshot=new LinkedHashMap<>();
         for(int i=0;i<stickers.length();i++){
             JSONObject row=stickers.getJSONObject(i);
             String unique=identifier(row,"file_unique_id");
@@ -37,12 +37,8 @@ final class History {
     }
     // Old id/sha pairs may have been guessed from an unrelated change in the set.
     boolean legacy(String id){return data.has("id"+id)&&!known(id);}
-    boolean automatic(String id){return !known(id)&&!legacy(id)&&!data.has("skip:"+id);}
-    void skipPending(JSONObject op)throws Exception{
-        if(op==null||data.optJSONObject("pending")!=op)throw new Bot.Problem(0,"Обновите набор");
-        data.put("skip:"+identifier(op,"id"),true);
-        data.remove("pending");
-    }
+    boolean automatic(String id){return !known(id)&&!legacy(id)&&!data.has("skip:"+id)&&review(id)==null;}
+    boolean needsReview(){return data.has("pending")||!reviews().isEmpty();}
     boolean known(String id){return data.has("verifiedId:"+id);}
     boolean removed(String id){return known(id)&&!live.contains(data.optString("verifiedId:"+id));}
     String duplicate(String hash){
@@ -71,53 +67,116 @@ final class History {
         record(p.getString("id"),p.getString("hash"),unique);
         data.remove("pending");verification=proof;
     }
+    static final class Check {
+        final Set<String> compared=new HashSet<>();
+        int failures;
+        boolean blocked;
+        String reason="";
+    }
+    private Set<String> candidates(JSONObject p)throws Exception{
+        int prior=p.optInt("before",-1);
+        JSONArray previous=p.optJSONArray("previous");
+        Set<String> result=new LinkedHashSet<>();
+        if(prior<0||count<=prior||(previous==null&&prior!=0))return result;
+        result.addAll(live);
+        if(previous!=null)for(int i=0;i<previous.length();i++)result.remove(previous.getString(i));
+        return result;
+    }
+    String candidate(JSONObject op)throws Exception{
+        if(op==null)return null;
+        if(op.has("candidate"))return live.contains(op.optString("candidate"))?op.getString("candidate"):null;
+        Set<String> added=candidates(op);
+        if(count!=op.optInt("before",-1)+1||live.size()!=count||added.size()!=1)return null;
+        return added.iterator().next();
+    }
+    String reference(String unique){
+        for(Map.Entry<String,String> file:files.entrySet())if(file.getValue().equals(unique))return file.getKey();
+        return null;
+    }
     boolean reconcile()throws Exception{return reconcile(null);}
-    boolean reconcile(Bot bot)throws Exception{return reconcile(bot,new HashSet<>());}
-    boolean reconcile(Bot bot,Set<String> checked)throws Exception{
+    boolean reconcile(Bot bot)throws Exception{return reconcile(bot,new Check());}
+    boolean reconcile(Bot bot,Check check)throws Exception{
         verification="";
         JSONObject p=data.optJSONObject("pending");
         if(p==null)return true;
-        String unique=identifier(p,"unique");
-        String file=p.optString("file");
+        String unique=identifier(p,"unique"),file=p.optString("file");
         if(contains(unique,file)){
             finish(p,unique,"Совпал file_unique_id");
             return true;
         }
-        int prior=p.optInt("before",-1);
-        verification="Ожидаемый идентификатор не найден";
-        if(bot==null||prior<0||count<=prior)return false;
-        JSONArray previous=p.optJSONArray("previous");
-        // Version 0.3.2 saved the uploaded file reference but no digest or snapshot.
-        // For creation the previous set was empty. Never guess a mapping by count.
-        if(previous==null&&prior!=0)return false;
-        Set<String> candidates=new LinkedHashSet<>(live);
-        if(previous!=null)for(int i=0;i<previous.length();i++)candidates.remove(previous.getString(i));
-        if(candidates.isEmpty()||candidates.size()>3){
-            verification="Нужна ручная сверка · новых файлов "+candidates.size();
+        verification=check.reason.isEmpty()?"Ожидаемый идентификатор не найден":check.reason;
+        if(bot==null||check.blocked||check.failures>=2)return false;
+        Set<String> added=candidates(p);
+        if(added.isEmpty())return false;
+        if(added.size()>3){
+            verification="Нужна ручная сверка · новых файлов "+added.size();
             return false;
         }
-        candidates.removeAll(checked);
-        if(candidates.isEmpty())return false;
-        checked.addAll(candidates);
         String digest=p.optString("sentHash");
-        try{
-            if(digest.isEmpty()){
-                if(file.isEmpty())return false;
-                digest=bot.stickerHash(file,unique);
-                p.put("sentHash",digest);
-            }
-            for(Map.Entry<String,String> entry:files.entrySet()){
-                String candidate=entry.getValue();
-                if(!candidates.contains(candidate))continue;
-                if(digest.equals(bot.stickerHash(entry.getKey(),candidate))){
+        byte[] source=null;
+        for(String candidate:added){
+            if(check.compared.contains(candidate))continue;
+            try{
+                byte[] remote=bot.stickerBytes(reference(candidate),candidate);
+                if(digest.equals(Media.hash(remote))){
                     finish(p,candidate,"Совпали файлы по SHA-256 при разных идентификаторах");
                     return true;
                 }
+                // Compare both Telegram copies, including uploads made before 0.3.3.
+                if(!file.isEmpty()){
+                    if(source==null)source=bot.stickerBytes(file,unique);
+                    if(Arrays.equals(source,remote)){
+                        finish(p,candidate,"Совпали обе копии файла Telegram");return true;
+                    }
+                    if(Media.samePixels(source,remote)){
+                        finish(p,candidate,"Совпали размеры и все пиксели WebP");return true;
+                    }
+                }
+                // A failed download is not a comparison. Only cache completed comparisons.
+                check.compared.add(candidate);
+                check.reason=verification="Разные идентификаторы и содержимое файлов";
+            }catch(Bot.Problem e){
+                check.failures++;
+                check.blocked=(e.code>=400&&e.code<500&&e.code!=408)||Thread.currentThread().isInterrupted();
+                check.reason=verification="Файлы не сверены · "+e.getMessage();
+                return false;
             }
-            verification="Разные идентификаторы и содержимое файлов";
-        }catch(Bot.Problem e){
-            verification="Файлы не сверены · "+e.getMessage();
         }
         return false;
+    }
+
+    // Deferred rows are explicitly unverified. Keep them out of automatic and repeated sends.
+    JSONObject review(String id){return data.optJSONObject("review:"+id);}
+    List<JSONObject> reviews(){
+        List<JSONObject> result=new ArrayList<>();
+        for(Iterator<String> it=data.keys();it.hasNext();){
+            String key=it.next();
+            if(key.startsWith("review:")&&data.optJSONObject(key)!=null)result.add(data.optJSONObject(key));
+        }
+        return result;
+    }
+    boolean waitingHash(String hash){
+        for(JSONObject op:reviews())if(hash.equals(op.optString("hash")))return true;
+        return false;
+    }
+    boolean defer()throws Exception{
+        JSONObject p=data.optJSONObject("pending");
+        String remote=candidate(p);
+        if(remote==null)return false;
+        JSONObject op=new JSONObject(p.toString());
+        op.remove("previous");op.put("candidate",remote);
+        data.put("review:"+identifier(p,"id"),op);
+        data.remove("pending");
+        return true;
+    }
+    void resolve(JSONObject op,String remote,boolean matched)throws Exception{
+        String id=identifier(op,"id");
+        boolean pending=data.optJSONObject("pending")==op;
+        if(!pending&&review(id)!=op)throw new Bot.Problem(0,"Обновите список проверок");
+        if(matched){
+            if(remote==null||!remote.equals(candidate(op)))throw new Bot.Problem(0,"Состав изменился. Откройте сверку снова");
+            record(id,identifier(op,"hash"),remote);
+        }else data.put("skip:"+id,true);
+        data.remove(pending?"pending":"review:"+id);
     }
 }

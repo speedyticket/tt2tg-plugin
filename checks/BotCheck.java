@@ -63,7 +63,7 @@ final class BotCheck {
         };
         for(String path:new String[]{"../private.webp","https://example.invalid/x","a/private?token=x","/x.webp","a/%2e%2e"}){
             exchanges.add(new Exchange(Bot.args("ok",true,"result",Bot.args("file_unique_id","one","file_path",path)).toString()));
-            try{downloads.stickerHash("ref","one");throw new AssertionError();}
+            try{downloads.stickerBytes("ref","one");throw new AssertionError();}
             catch(Bot.Problem expected){}
         }
         assert paths.isEmpty();
@@ -75,7 +75,7 @@ final class BotCheck {
                 public int getResponseCode(){assert !getInstanceFollowRedirects()&&!getUseCaches();return code;}
                 public InputStream getInputStream(){assert code==200;return new ByteArrayInputStream(ExportCheck.IMAGE);}
             });
-            try{assert downloads.stickerHash("ref","one").equals(Media.hash(ExportCheck.IMAGE));assert code==200;}
+            try{assert Arrays.equals(downloads.stickerBytes("ref","one"),ExportCheck.IMAGE);assert code==200;}
             catch(Bot.Problem e){assert e.code==code&&code!=200;}
         }
         assert paths.size()==3&&!log.summary().contains("file_77")&&!log.summary().contains(sample);
