@@ -15,7 +15,52 @@ class Bot {
     }
     private final String secret;
     long blockedUntil;
-    Bot(String secret){this.secret=secret;}
+    static final class Log {
+        private final ArrayDeque<String> lines=new ArrayDeque<>();
+        synchronized void add(String line){
+            if(lines.size()==10)lines.removeFirst();
+            lines.addLast(line);
+        }
+        synchronized void clear(){lines.clear();}
+        synchronized String summary(){return lines.isEmpty()?"Telegram · нет запросов":"Telegram\n"+String.join("\n",lines);}
+    }
+    private final Log log;
+    Bot(String secret){this(secret,new Log());}
+    Bot(String secret,Log log){this.secret=clean(secret);this.log=log;}
+    static String clean(String value){
+        return value.replaceAll("[\\s\\p{Z}\\p{Cf}]","").replaceFirst("^bot(?=[0-9])","");
+    }
+    static String start(String username,String code){return "https://t.me/"+username+"?start="+code;}
+    HttpsURLConnection open(String method)throws IOException{
+        if(method.isEmpty())return (HttpsURLConnection)new URL("https://api.telegram.org/").openConnection();
+        return (HttpsURLConnection)new URL("https://api.telegram.org/bot"+secret+"/"+method).openConnection();
+    }
+    void probe()throws Problem{
+        long start=System.nanoTime();
+        HttpsURLConnection c=null;
+        try{
+            c=open("");c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(10000);c.setReadTimeout(10000);
+            int status=c.getResponseCode();
+            log.add("HTTPS · HTTP "+status+" · "+Report.ms(start)+" мс");
+        }catch(Exception e){
+            String reason=Report.reason(e);
+            log.add("HTTPS · "+e.getClass().getSimpleName()+" · "+reason+" · "+Report.ms(start)+" мс");
+            throw new Problem(0,"Telegram · "+reason);
+        }finally{if(c!=null)try{c.disconnect();}catch(RuntimeException ignored){}}
+    }
+    JSONObject check(boolean probe)throws Exception{
+        if(probe)probe();
+        JSONObject me=info("getMe");
+        JSONObject hook=info("getWebhookInfo");
+        if(!hook.getString("url").isEmpty()){
+            log.add("Привязка · активен webhook");
+            throw new Problem(409,"У бота активен webhook. Используйте отдельного бота");
+        }
+        if(probe)request("getUpdates",args("limit",1,"timeout",0),null);
+        log.add(probe?"Проверка пройдена · доступ к обновлениям есть":"Готов к привязке");
+        return me;
+    }
     static String randomCode(){
         byte[] bytes=new byte[18];
         new SecureRandom().nextBytes(bytes);
@@ -60,30 +105,67 @@ class Bot {
     }
     Object request(String method,JSONObject data,byte[] media)throws Problem {
         HttpsURLConnection c=null;
+        int status=0,error=0;
+        String stage="токен",result="OK",exception="";
+        long began=System.nanoTime();
         try {
-            if(!secret.matches("[0-9]{5,20}:[A-Za-z0-9_-]{20,100}")) throw new Problem(401,"Проверьте токен");
-            if(Thread.currentThread().isInterrupted()) throw new Problem(0,"Остановлено");
+            if(!secret.matches("[0-9]{5,20}:[A-Za-z0-9_-]{20,100}"))throw new Problem(401,"Неверный формат токена");
+            if(Thread.currentThread().isInterrupted())throw new Problem(0,"Остановлено");
             long wait=blockedUntil-System.currentTimeMillis();
-            if(wait>0) throw new Problem(429,"Повторите через "+(1+wait/1000)+" с");
-            c=(HttpsURLConnection)new URL("https://api.telegram.org/bot"+secret+"/"+method).openConnection();
-            c.setInstanceFollowRedirects(false); c.setUseCaches(false);
-            c.setRequestMethod("POST");c.setDoOutput(true);c.setConnectTimeout(10000);c.setReadTimeout(25000);
-            String boundary="tt"+randomCode();
-            c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
+            if(wait>0)throw new Problem(429,"Повторите через "+(1+wait/1000)+" с");
+            stage="подготовка";
+            c=open(method);
+            c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+            c.setRequestMethod("POST");c.setDoOutput(true);c.setConnectTimeout(12000);
+            c.setReadTimeout(media==null?20000:45000);
+            c.setRequestProperty("Accept","application/json");
+            c.setRequestProperty("Accept-Encoding","identity");
             ByteArrayOutputStream body=new ByteArrayOutputStream();
-            multipart(body,boundary,data,media);
+            if(media==null){
+                c.setRequestProperty("Content-Type","application/json; charset=utf-8");
+                write(body,data.toString());
+            }else{
+                String boundary="tt"+randomCode();
+                c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
+                multipart(body,boundary,data,media);
+            }
             c.setFixedLengthStreamingMode(body.size());
-            try(OutputStream out=c.getOutputStream()){body.writeTo(out);}
-            int status=c.getResponseCode();
+            stage="соединение";
+            try(OutputStream out=c.getOutputStream()){stage="отправка";body.writeTo(out);}
+            stage="HTTP";status=c.getResponseCode();
+            if(status>=300 && status<400)throw new Problem(status,"Неожиданное перенаправление API");
+            stage="чтение";
             InputStream in=status>=400?c.getErrorStream():c.getInputStream();
-            JSONObject reply=in==null?new JSONObject():new JSONObject(new String(Media.read(in,2<<20),StandardCharsets.UTF_8));
-            if(status==200 && reply.optBoolean("ok")) return reply.get("result");
-            int error=reply.optInt("error_code",status);
+            byte[] raw=in==null?new byte[0]:Media.read(in,4<<20);
+            stage="JSON";
+            JSONObject reply;
+            try{
+                reply=new JSONObject(new String(raw,StandardCharsets.UTF_8));
+            }catch(JSONException bad){
+                if(status!=401 && status!=404 && status!=429)throw bad;
+                reply=new JSONObject();
+                exception="JSONException";
+            }
+            if(status==200 && reply.optBoolean("ok")){
+                Object answer=reply.get("result");
+                if(method.equals("getMe")){
+                    JSONObject me=reply.getJSONObject("result");
+                    if(!me.optBoolean("is_bot")||me.optLong("id")<=0||!me.optString("username","").matches("[a-zA-Z0-9_]{1,32}"))
+                        throw new Problem(0,"Неверные данные бота");
+                }else if(method.equals("getWebhookInfo"))reply.getJSONObject("result").getString("url");
+                else if(method.equals("getUpdates"))reply.getJSONArray("result");
+                else if(method.equals("uploadStickerFile")||method.equals("getStickerSet"))reply.getJSONObject("result");
+                else if(!Boolean.TRUE.equals(answer))throw new Problem(0,"Telegram не подтвердил операцию");
+                return answer;
+            }
+            stage="Bot API";
+            error=reply.optInt("error_code",status);
             String message="Telegram · ошибка "+error;
             String detail=reply.optString("description").toUpperCase(Locale.ROOT);
             if(error==401 || error==404) message="Проверьте токен или подключите бота заново";
             if(error==403) message="Нет доступа. Проверьте владельца набора и блокировку бота";
             if(error==409) message="Бота использует другой клиент. Создайте отдельного бота";
+            if(error>=500)message="Сервис Telegram временно недоступен";
             if(error==400){
                 message="Проверьте набор, имя и эмодзи";
                 if(detail.contains("OCCUPIED") || detail.contains("ALREADY TAKEN")) message="Короткое имя занято";
@@ -97,9 +179,19 @@ class Bot {
                 message="Лимит Telegram. Повторите через "+sec+" с";
             }
             throw new Problem(error,message);
-        } catch(Problem e){throw e;}
-        catch(Exception e){throw new Problem(0,"Ответ не получен. Проверьте сеть и состав набора");}
-        finally {if(c!=null)c.disconnect();}
+        } catch(Problem e){
+            result=e.getMessage();
+            throw new Problem(e.code,method+" · "+result);
+        }catch(Exception e){
+            exception=e.getClass().getSimpleName();
+            result=e instanceof JSONException?"Неверный ответ JSON":Report.reason(e);
+            throw new Problem(0,method+" · "+result+(status==0?"":" (HTTP "+status+")"));
+        }finally{
+            log.add(method+" · "+stage+" · HTTP "+(status==0?"—":status)
+                +(error==0?"":" · API "+error)+" · "+result
+                +(exception.isEmpty()?"":" · "+exception)+" · "+((System.nanoTime()-began)/1000000)+" мс");
+            if(c!=null)try{c.disconnect();}catch(RuntimeException ignored){}
+        }
     }
     JSONObject info(String method)throws Exception{return (JSONObject)request(method,args(),null);}
     JSONObject get(String name)throws Exception{return (JSONObject)request("getStickerSet",args("name",name),null);}

@@ -6,6 +6,8 @@ import java.nio.file.*;
 // Optional smoke test against the project's own published image, without credentials.
 public class LiveMedia {
     public static void main(String[] args)throws Exception{
+        Bot.Log log=new Bot.Log();
+        try{new Bot("",log).probe();}finally{System.out.println(log.summary());}
         String url="https://raw.githubusercontent.com/speedyticket/tt2tg-plugin/v0.2.0/icon.png";
         Report report=new Report();
         Favourites f=new Favourites("test",Collections.singletonList(url),Collections.emptyList());

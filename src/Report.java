@@ -3,6 +3,7 @@ package dev.tt2tg;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLException;
 
 // Only fixed labels, numeric values and media types enter the report.
@@ -15,6 +16,22 @@ final class Report {
     private final Set<String> loaded=new HashSet<>(),failed=new HashSet<>();
     private final ArrayDeque<String> samples=new ArrayDeque<>();
     StickerCache cache;
+    String scope="";
+    final long start=System.nanoTime();
+    volatile long listMs=-1,firstMs=-1,screenMs=-1,previewMs=-1,fullMs=-1;
+    volatile String conversion="";
+    final AtomicInteger ram=new AtomicInteger(),disk=new AtomicInteger(),nativeHits=new AtomicInteger(),requests=new AtomicInteger();
+    final Set<String> memoryKeys=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    long networkBytes;
+    static long ms(long from){return (System.nanoTime()-from)/1000000;}
+    static String time(long v){return v<0?"—":v+" мс";}
+    synchronized String stats(long size){
+        return "\nСписок "+time(listMs)+" · первая "+time(firstMs)+" · экран "+time(screenMs)
+            +"\nПросмотр "+time(previewMs)+" · оригинал "+time(fullMs)
+            +"\nRAM "+ram+" · диск "+disk+" · TikTok "+nativeHits
+            +"\nHTTPS "+requests+" · "+networkBytes+" Б · кэш "+size/1024+" КиБ"
+            +(conversion.isEmpty()?"":"\n"+conversion);
+    }
     volatile long resumeAt;
     private long bytes;
     private int min=Integer.MAX_VALUE,max;
@@ -34,7 +51,7 @@ final class Report {
         else if(!loaded.contains(id))failed.add(id);
     }
     synchronized void payload(String source,int status,byte[] data){
-        int n=data.length;
+        int n=data.length;if(status>0)networkBytes+=n;
         bytes+=n;min=Math.min(n,min);max=Math.max(n,max);
         String kind=Media.type(data);
         if(kind.isEmpty())kind=n==0?"пусто":Media.at(data,0,"<")?"HTML/XML":Media.at(data,0,"{")?"JSON":"неизвестный";
@@ -61,7 +78,7 @@ final class Report {
         return "Ошибка обработки";
     }
     synchronized String summary(int found){
-        StringBuilder s=new StringBuilder("TT2TG 0.2.1 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
+        StringBuilder s=new StringBuilder("TT2TG 0.3.0 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
         s.append("Найдено ").append(found).append(" · превью загружено ").append(loaded.size())
             .append(" · ошибок ").append(failed.size())
             .append(" · без результата ").append(Math.max(0,found-loaded.size()-failed.size()))

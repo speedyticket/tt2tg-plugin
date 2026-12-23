@@ -6,10 +6,12 @@ import java.net.URL;
 // 47.9.3 only. Read the same snapshot as BasicFavouriteStickerPageCell.U5.
 final class Favourites {
     final String id;
+    String key;
+    String revision="";
     final List<String> urls, previews;
 
     Favourites(String id, List<String> urls, List<String> previews) {
-        this.id=id; this.urls=urls; this.previews=previews;
+        this.id=id;this.key=id; this.urls=urls; this.previews=previews;
     }
 
     static List<Favourites> read(ClassLoader loader,Report report) throws Exception {
@@ -20,7 +22,12 @@ final class Favourites {
         Object flow = loader.loadClass("X.0DNN").getMethod("getFavouriteStickersFlow").invoke(repo);
         Object state = loader.loadClass("X.03i7").getMethod("getValue").invoke(flow);
         Object value = loader.loadClass("X.0E3z").getMethod("LIZ").invoke(state);
-        return parse((List<?>)value,report);
+        List<Favourites> rows=parse((List<?>)value,report);
+        String scope=Library.account(loader,report);
+        if(scope.isEmpty())scope=UUID.randomUUID().toString();
+        report.scope=scope;
+        for(Favourites row:rows)row.key=Media.hash((scope+"|"+row.id+"|"+row.revision).getBytes("UTF-8"));
+        return rows;
     }
 
     static List<Favourites> parse(List<?> items) throws Exception {return parse(items,new Report());}
@@ -61,7 +68,15 @@ final class Favourites {
             }
             report.count(full.isEmpty()?"Без ссылки на оригинал":"С оригиналом");
             report.count(small.isEmpty()?"Без ссылки на превью":"С превью");
-            index.put(id,new Favourites(id,full,small));
+            Favourites row=new Favourites(id,full,small);
+            if(image!=null)try{
+                Object uri=image.getClass().getField("uri").get(image);
+                if(uri instanceof String)row.revision=((String)uri).split("[?]",2)[0];
+            }catch(NoSuchFieldException ignored){}
+            if(row.revision.isEmpty()&&!full.isEmpty())row.revision=new URL(full.get(0)).getPath();
+            try{row.revision+=":"+item.getClass().getField("updateTime").get(item);}
+            catch(NoSuchFieldException ignored){}
+            index.put(id,row);
         }
         return new ArrayList<>(index.values());
     }

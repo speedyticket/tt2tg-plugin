@@ -38,6 +38,8 @@ public class Check {
     }
     public static void main(String[] args)throws Exception{
         NetworkCheck.run();
+        BotCheck.run();
+        CacheCheck.run();
         List<Item> input=new ArrayList<>();
         for(long i=1;i<=1500;i++){Item item=new Item();item.stickerBase.id=i;input.add(item);input.add(item);}
         List<Favourites> rows=Favourites.parse(input);
@@ -48,6 +50,10 @@ public class Check {
         assert !Favourites.safe("http://x.tiktokcdn.com/");
         byte[] gif="GIF89a".getBytes();
         assert Media.moving(gif) && Media.type(gif).equals("gif");
+        byte[] single=Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+        assert !Media.moving(single) && Media.gifFrames(single)==1;
+        byte[] multiple=Webm.join(Arrays.copyOf(single,single.length-1),Arrays.copyOfRange(single,19,single.length));
+        assert Media.moving(multiple) && Media.gifFrames(multiple)==2;
         assert !Media.moving(new byte[]{-1,-40,-1});
         assert Media.moving("RIFF1234WEBPANIM1234".getBytes());
         assert Media.moving("\211PNG\r\n\032\n0000acTL".getBytes("ISO-8859-1"));

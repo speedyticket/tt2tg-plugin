@@ -56,7 +56,7 @@ final class Media {
                         report.payload(label,0,cached);
                         if(!type(cached).isEmpty()){
                             T value=decode.apply(cached);
-                            report.count(label+" · из кэша");return value;
+                            report.nativeHits.incrementAndGet();report.count(label+" · из кэша");return value;
                         }
                     }
                 }catch(Exception|LinkageError e){report.count("Кэш · "+Report.reason(e));}
@@ -82,7 +82,7 @@ final class Media {
             if(hops>0 && !StickerEndpoint.redirectAllowed(source,u))
                 throw new Report.Failure("Недопустимый адрес перенаправления");
             if(!seen.add(address))throw new Report.Failure("Цикл перенаправлений");
-            report.count(label+" · попытка HTTPS");
+            report.count(label+" · попытка HTTPS");report.requests.incrementAndGet();
             HttpsURLConnection c=connection.open(u);
             try {
                 c.setUseCaches(false);c.setInstanceFollowRedirects(false);
@@ -167,8 +167,34 @@ final class Media {
         return "";
     }
 
+    // Skip GIF sub-blocks rather than searching compressed payloads for marker bytes.
+    static int gifFrames(byte[] b){
+        if(b.length<13)return -1;
+        int flags=b[10]&255,frames=0;
+        int pos=13+((flags&128)!=0?6<<(flags&7):0);
+        while(pos<b.length){
+            int marker=b[pos++]&255;
+            if(marker==59)return frames;
+            if(marker==33)pos++;
+            else if(marker==44){
+                if(pos+9>b.length)return -1;
+                flags=b[pos+8]&255;
+                pos+=10+((flags&128)!=0?6<<(flags&7):0);
+                frames++;
+            }else return -1;
+            while(pos<b.length){
+                int n=b[pos++]&255;
+                if(n==0)break;
+                pos+=n;
+            }
+        }
+        return -1;
+    }
+
     static boolean moving(byte[] b) {
         String kind=type(b);
+        if(kind.equals("gif"))return gifFrames(b)!=1;
+        if(kind.equals("avif"))return at(b,8,"avis");
         boolean png=kind.equals("png");
         if(kind.equals("jpg")) return false;
         if(!png && !kind.equals("webp")) return true;

@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.2.1 over the prior version and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.0 over the prior version and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -14,20 +14,27 @@ For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 
 
 If thumbnails stay blank or show an error, scroll the grid, long press one sticker and open **Settings → Diagnostics → Copy** (gear → **Диагностика → Скопировать**). Copy the report before refreshing. A line containing **попытка HTTPS** means a network request was attempted. An HTTP status means the server responded. The report contains counters, sizes, statuses and error categories. Never share messages, tokens or media links. If incompatible, disable TT2TG and restart TikTok.
 
+## Cache and animations
+
+- Open the plugin twice and compare **Settings → Диагностика**. Times for the list, first thumbnail, first screen and enlarged preview are in milliseconds. A dash means no completed measurement. The report lists memory, disk and TikTok cache hits, HTTPS attempts and bytes received.
+- **Settings → Кэш и очистка** shows memory and disk usage. Clearing removes only TT2TG cached files for all accounts. Toggle **Автопроигрывание** separately. Grid animation pauses while scrolling and defaults to off on low-memory devices.
+- Long press an animated item and select **Тест WebM** without Telegram. For a long clip choose the first three seconds or speed up. Check duration, size, codec and transparency. Tap **Сохранить** and **Открыть**. Inspect motion and edges against a contrasting background. Diagnostics include the last conversion. The down arrow always saves the original.
+
 ## Personal bot
 
 Connect a bot only if you trust the mod and all its extensions. They share a process and can access a token in use even with Android Keystore. Saving is off by default. In memory-only mode reconnect after the process ends.
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram, send /newbot and pick a name and a unique username ending in bot. Use a dedicated bot without other clients or a webhook.
-2. In TT2TG, open **Settings → Подключить или сменить бота**. Paste your token. To reconnect automatically, select Keystore storage. Tap **Проверить**.
-3. Check the bot name and username. Tap **Открыть**, then **Start** in Telegram. Return to TikTok and tap **Проверить** within five minutes. The plugin checks your one-time code on request. Verify the profile and numeric Telegram ID. Confirm only your own account.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send /newbot and pick a name and a username available in BotFather. Use a dedicated bot without other clients or a webhook.
+2. In TT2TG, open **Settings → Проверить подключение**. Paste your token. To reconnect automatically, select Keystore storage. Tap **Проверить**.
+3. TT2TG checks HTTPS, getMe, getWebhookInfo and getUpdates. On failure, copy the report via **Settings → Диагностика → Скопировать**. Never share the token. Use **Подключить или сменить бота** to change bots. After checking a new token, verify the bot name and username. Tap **Открыть**, then **Start** in Telegram. Return to TikTok and tap **Проверить** within five minutes. The plugin checks your one-time code on request. Verify the profile and numeric Telegram ID. Confirm only your own account.
 4. If the bot is busy or has a webhook, use a separate bot. TT2TG leaves existing connections intact. Revoke a leaked token with /revoke in BotFather.
 
 ## Publishing and adding stickers
 
 - Select items. Tap the **pack icon with a plus → Новый набор**. Enter a title, check the short name ending in `_by_botusername` and choose an emoji. Tap **Проверить** to review. Only **Опубликовать** starts sending media to Telegram. Pack links can be shared.
+- Clips longer than three seconds are skipped by default. Choose trim or speed up in the export dialog to include them.
 - For an existing set, open the pack list, choose your pack and tap **Выбрать новые**. Review, tap **В Telegram** and confirm. TT2TG remembers the last pack and appends stickers. Creating another pack when full needs a separate confirmation.
 - Completed items are deselected. Check the set before retrying remaining items. **Стоп** stops after the current operation. After a restart, select the pack and new items again. Verify any unconfirmed addition manually.
 - Items removed by hand are excluded from automatic selection using local history. Explicitly selecting one triggers a warning. A history reset or link import cannot recover all mappings. Check the set manually.
-- Format filters work after the original is read. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
+- Format filters inspect unknown originals automatically, which uses bandwidth. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
 - **Settings → Отключить и удалить данные** removes local preferences and history. Downloads and Telegram sets remain. Install updates over the existing plugin with the same ID, `speedyticket.tt2tg`, and check settings after restarting.

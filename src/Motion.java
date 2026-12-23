@@ -23,7 +23,9 @@ final class Motion {
         Movie gif;
         MediaMetadataRetriever video;
         Bitmap frame;
-        int width,height,duration,index,end;
+        int width,height,duration,index,end,sourceTime;
+        boolean transparent;
+        String encoder="—";
         Frames(byte[] b)throws IOException{
             this.b=b;
             if(Media.type(b).equals("gif")){
@@ -38,7 +40,7 @@ final class Motion {
                     if(len>b.length-p-8)throw new IOException();
                     if(Media.at(b,p,"ANMF")){
                         if(len<24 || chunks.size()>=300)throw new IOException();
-                        chunks.add(p+8);duration+=Math.max(1,le(b,p+20,3));
+                        chunks.add(p+8);duration+=Math.max(1,le(b,p+20,3));if(duration>60000)throw new IOException();
                     }
                     p+=8+len+(len&1);
                 }
@@ -60,11 +62,11 @@ final class Motion {
                     int rotation=Integer.parseInt(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
                     if(rotation%180!=0){int tmp=width;width=height;height=tmp;}
                     check(width,height);
-                    if(duration<67 || duration>3000)throw new IOException();
+                    if(duration<67 || duration>60000)throw new IOException();
                 } catch(Exception e){video.release();throw new IOException();}
             }else throw new IOException();
             check(width,height);
-            if(duration<67 || duration>3000)throw new IOException();
+            if(duration<67 || duration>60000)throw new IOException();
         }
         static void check(int w,int h)throws IOException{
             if(w<1 || h<1 || w>2048 || h>2048 || w*h>2097152)throw new IOException();
@@ -116,38 +118,85 @@ final class Motion {
         }
     }
 
-    static byte[] convert(byte[] raw)throws Exception{
-        Frames f=new Frames(raw);
-        float ratio=256f/Math.max(f.width,f.height);
-        int w=Math.max(2,Math.round(ratio*f.width)*2),h=Math.max(2,Math.round(ratio*f.height)*2);
+    static final class LongClip extends IOException {}
+    static int sampleTime(int source,int mode,int i,int count){
+        return (int)((long)(mode==2?source:Math.min(source,3000))*i/count);
+    }
+    static byte[] convert(byte[] raw,Report report,int mode)throws Exception{
+        long started=System.nanoTime();
+        String kind=Media.type(raw);
+        String input="WebM · "+kind;
+        report.conversion=input;
+        Frames f=null;
         try{
-            for(int fps:new int[]{24,15,10}){
-                int n=Math.min(f.duration*30/1000,Math.max(2,Math.round(f.duration*fps/1000f)));
-                int rate=(int)Math.min(2500000,1700000000L/f.duration*fps/24);
-                List<byte[]> color=encode(f,w,h,n,rate,false);
-                List<byte[]> alpha=encode(f,w,h,n,rate/3,true);
-                byte[] result=Webm.mux(w,h,f.duration,color,alpha);
-                if(result.length<=262144)return result;
+            if(!kind.equals("gif")&&!kind.equals("webp")&&!kind.equals("mp4"))
+                throw new Report.Failure("Формат не поддержан для WebM");
+            f=new Frames(raw);
+            int frames=kind.equals("gif")?Media.gifFrames(raw):f.chunks.size();
+            input+=" · "+f.width+"×"+f.height+" · "+f.duration+" мс"+
+                (frames<=0?"":" · кадров "+frames);
+            if(f.duration>3000&&mode==0)throw new LongClip();
+            f.sourceTime=f.duration;
+            f.duration=Math.min(3000,f.duration);
+            float ratio=256f/Math.max(f.width,f.height);
+            int w=Math.max(2,Math.round(ratio*f.width)*2),h=Math.max(2,Math.round(ratio*f.height)*2);
+            List<String> encoders=new ArrayList<>();
+            for(MediaCodecInfo info:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){
+                if(!info.isEncoder())continue;
+                for(String type:info.getSupportedTypes())if(type.equals("video/x-vnd.on2.vp9")){
+                    MediaCodecInfo.CodecCapabilities caps=info.getCapabilitiesForType(type);
+                    if(!caps.getVideoCapabilities().isSizeSupported(w,h))continue;
+                    for(int fmt:caps.colorFormats)if(fmt==MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible){
+                        encoders.add(info.getName());break;
+                    }
+                }
             }
-            throw new IOException();
+            if(encoders.isEmpty())throw new Report.Failure("Нет VP9 с YUV420 для "+w+"×"+h);
+            Exception last=null;
+            for(String encoder:encoders){
+                f.encoder=encoder;
+                for(int fps:new int[]{24,15,10}){
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                    int n=Math.min(f.duration*30/1000,Math.max(2,Math.round(f.duration*fps/1000f)));
+                    int rate=(int)Math.min(2500000,1700000000L/f.duration*fps/24);
+                    try{
+                        List<byte[]> color=encode(f,w,h,n,rate,false,mode);
+                        List<byte[]> alpha=encode(f,w,h,n,rate/3,true,mode);
+                        byte[] result=Webm.mux(w,h,f.duration,color,alpha);
+                        if(result.length<=262144){
+                            report.conversion=input+"\nVP9 · "+encoder+" · "+w+"×"+h+" · "+n+" кадров · "+f.duration+
+                                " мс · "+result.length+" Б\nПрозрачные пиксели "+(f.transparent?"есть":"не обнаружены")+
+                                " · "+Report.ms(started)+" мс";
+                            return result;
+                        }
+                        last=new Report.Failure("WebM больше 256 КиБ");
+                    }catch(Exception e){last=e;break;}
+                }
+            }
+            if(last!=null)throw last;
+            throw new Report.Failure("Не удалось запустить VP9");
+        }catch(Exception e){
+            String reason=e instanceof LongClip?"Дольше трёх секунд":e instanceof MediaCodec.CodecException?
+                "Ошибка кодека "+((MediaCodec.CodecException)e).getErrorCode():Report.reason(e);
+            report.conversion=input+" · "+(f==null?"декодер":f.encoder)+" · "+reason+" · "+Report.ms(started)+" мс";
+            throw e;
         }finally{
-            if(f.frame!=null)f.frame.recycle();
-            if(f.video!=null)f.video.release();
+            if(f!=null&&f.frame!=null)f.frame.recycle();
+            if(f!=null&&f.video!=null)f.video.release();
         }
     }
 
-    private static List<byte[]> encode(Frames f,int w,int h,int count,int bitrate,boolean alpha)throws Exception{
+    private static List<byte[]> encode(Frames f,int w,int h,int count,int bitrate,boolean alpha,int mode)throws Exception{
         final String mime="video/x-vnd.on2.vp9";
         MediaFormat format=MediaFormat.createVideoFormat(mime,w,h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         format.setInteger(MediaFormat.KEY_BIT_RATE,bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE,Math.max(1,Math.round(1000f*count/f.duration)));
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,3);
-        String name=new MediaCodecList(0).findEncoderForFormat(format);
-        if(name==null)throw new IOException();
-        MediaCodec codec=MediaCodec.createByCodecName(name);
-        Bitmap scaled=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        MediaCodec codec=MediaCodec.createByCodecName(f.encoder);
+        Bitmap scaled=null;
         try{
+            scaled=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);codec.start();f.reset();
             int[] pixels=new int[w*h];
             Canvas canvas=new Canvas(scaled);Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -162,10 +211,11 @@ final class Motion {
                     if(sent==count)codec.queueInputBuffer(slot,0,0,pts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                     else{
                         scaled.eraseColor(0);
-                        canvas.drawBitmap(f.at(sent*f.duration/count),null,new Rect(0,0,w,h),paint);
+                        canvas.drawBitmap(f.at(sampleTime(f.sourceTime,mode,sent,count)),null,new Rect(0,0,w,h),paint);
                         scaled.getPixels(pixels,0,w,0,0,w,h);
+                        if(!f.transparent)for(int pixel:pixels)if((pixel>>>24)<255){f.transparent=true;break;}
                         Image image=codec.getInputImage(slot);
-                        if(image==null)throw new IOException();
+                        if(image==null)throw new Report.Failure("Недоступен буфер YUV");
                         fill(image,pixels,w,h,alpha);
                         codec.queueInputBuffer(slot,0,w*h*3/2,pts,0);
                     }
@@ -175,15 +225,15 @@ final class Motion {
                 if(out<0)continue;
                 idle=0;
                 if(info.size>0 && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
-                    if(info.presentationTimeUs!=result.size()*1000L*f.duration/count)throw new IOException();
+                    if(Math.abs(info.presentationTimeUs-result.size()*1000L*f.duration/count)>1000)throw new Report.Failure("Сбой временных меток VP9");
                     byte[] data=new byte[info.size];codec.getOutputBuffer(out).get(data);result.add(data);
                 }
                 codec.releaseOutputBuffer(out,false);
                 if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)break;
             }
-            if(result.size()!=count)throw new IOException();
+            if(result.size()!=count)throw new Report.Failure("Неполный поток VP9");
             return result;
-        }finally{scaled.recycle();codec.release();}
+        }finally{if(scaled!=null)scaled.recycle();codec.release();}
     }
 
     static void fill(Image image,int[] argb,int w,int h,boolean alpha){

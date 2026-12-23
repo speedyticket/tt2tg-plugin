@@ -6,7 +6,7 @@
 
 TT2TG is a user plugin for **TikTok MC 1.0.6 Beta, TikTok 47.9.3, Plugin API 3** on Android 10+. It reads the loaded favourites, saves originals to Downloads and can publish selected stickers to sets owned by your Telegram account. It runs on your phone. The interface is currently in Russian.
 
-**0.2.1 is a test build.** Version 0.2.0 read the favourites successfully but rejected regional media hosts before sending any HTTP request. This update accepts HTTPS addresses from sticker models, checks public DNS addresses and restricts redirects. Try saving one original before connecting a bot. Install over the previous version and restart TikTok.
+**0.3.0** adds a Telegram connection check, cached previews, automatic playback and on-device WebM conversion from a long press. Install over 0.2.1 and restart TikTok. Your plugin ID and settings stay the same.
 
 ## How it works
 
@@ -14,7 +14,17 @@ The host loads a single DEX through its plugin manager. The compile-time stubs i
 
 The adapter follows `BasicFavouriteStickerPageCell.U5` in the target APK. It reads `getFavouriteStickersFlow()` via `X.085z.LLLLZI()`, unwraps the current value and preserves first-seen order. It uses `StickerBase.id` or a digest of a stable image URI. It reads originals from `currentImage()` with a base image fallback. Thumbnails are display-only. Open and scroll favourites first. TT2TG never forces pagination or sends stickers to a chat.
 
+The plugin keeps up to 12 MiB of decoded thumbnails in memory. A private 96 MiB disk cache holds thumbnails and recently used originals. Entries are scoped by a hash of the current account and identified by sticker ID and media revision. If account lookup fails, entries have a unique scope for that window. Files use atomic replacement and checksums. Old entries are removed after 14 days of inactivity on indexing or lookup. A shared fetch serves concurrent requests for the same original.
+
+Visible thumbnails have priority over animation and nearby rows. The grid uses four workers, or two on low-memory devices. A dedicated worker opens the original over the cached thumbnail. Visible GIF and animated WebP previews loop at reduced resolution. Autoplay pauses during scrolling. There are limits of 12 simultaneous animations (three on low-memory devices), 4 MiB per grid animation and 10 MiB of compressed animation data overall. A still preview remains for other items.
+
 An exact URL lookup in TikTok's encoded Fresco cache precedes a network request. The downloader accepts standard HTTPS port 443, checks DNS results, limits each file to 16 MiB and follows up to three redirects to the original host or recognised CDNs. The local report summarises image dimensions, HTTP status, cache hits, formats, byte counts and failure categories. It excludes URLs, user identifiers, exception messages and bot tokens.
+
+### Telegram
+
+**Check connection** probes the public HTTPS endpoint, then calls getMe, getWebhookInfo and a non-acknowledging getUpdates request on a dedicated bot. Ordinary calls use JSON. Only file uploads use multipart. The report lists stages, durations, exception classes, HTTP statuses and Telegram codes. Keep your token private. TT2TG uses the username returned by getMe without checking the ending.
+
+Bot-managed set names must end in `_by_<bot_username>` under the [Bot API](https://core.telegram.org/bots/api#createnewstickerset). The [Android import intent](https://github.com/DrKLO/TelegramStickersImport) creates a new set every time. For a manually chosen short name, use Telegram's own sticker tools. A set created outside the bot cannot be maintained by TT2TG through that bot.
 
 ### Source comparison
 
@@ -33,15 +43,15 @@ Use PowerShell 7 on Windows and JDK 21 via JAVA_HOME or a local .tools/jdk-21* d
 ./checks/webm.ps1 -FFmpeg ffmpeg
 ```
 
-The first command runs offline tests after dependency setup. The optional second command also downloads and decodes the published project icon using Windows network settings. The optional third command checks the Java WebM writer using desktop FFmpeg with libvpx. The ZIP contains three root entries. Host unpack limits are 64 entries, 64 KiB for manifest, 16 MiB for DEX and 1 MiB for icon.
+The first command runs offline tests after dependency setup. The optional second command also probes api.telegram.org without a token and downloads and decodes the published project icon using Windows network settings. The optional third command checks the Java WebM writer using desktop FFmpeg with libvpx. The ZIP contains three root entries. Host unpack limits are 64 entries, 64 KiB for manifest, 16 MiB for DEX and 1 MiB for icon.
 
 | Evidence | Status |
 | --- | --- |
-| Device | Version 0.2.0 installed, opened and read real StickerItem records. Its domain filter prevented media requests. |
+| Device | 0.2.1 loaded 49 favourites and displayed images and animated long-press previews. The connection failure happened before bot binding. Its exact network cause is unknown. |
 | Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, bot request mocks and per-set history. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
-| Pending on Android | Regional sticker downloads in 0.2.1, MediaStore, animation encoding, Keystore, Telegram binding and real pack creation and updates. |
-| Limits | Only loaded pages. Grid shows still previews. Format filters cover classified media only. No automatic destructive sync. |
+| Pending on Android | 0.3.0 timings, autoplay, MediaStore, Android VP9 output, Keystore, real bot linking and pack writes. |
+| Limits | Only loaded pages. Format filters may need to download originals. No automatic destructive sync. |
 
-Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–3000 ms are skipped for publication. Original download is independent.
+Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–60000 ms are skipped for publication. Clips longer than three seconds are skipped by default. Choose trimming or speeding up explicitly. Original download is independent.
 
 Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages. After process loss, reopen the collection and choose new items again. Recovery relies on Telegram file_unique_id and locally saved mappings. An uncertain addition can require manual reconciliation. Keep a dedicated bot and avoid concurrent edits.

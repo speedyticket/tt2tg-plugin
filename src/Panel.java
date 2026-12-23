@@ -18,22 +18,20 @@ final class Panel {
     final Activity a;
     final SharedPreferences prefs;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
-    final ExecutorService pictures=Executors.newFixedThreadPool(2);
-    final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(8<<20){
-        protected int sizeOf(String k,Bitmap b){return b.getByteCount();}
-    };
+    final Gallery gallery;
     final List<Favourites> all=new ArrayList<>(), shown=new ArrayList<>(), selected=new ArrayList<>();
     final Map<String,String> formats=new HashMap<>();
     final Map<String,Integer> numbers=new HashMap<>();
     final Dialog dialog;
     volatile Report report=new Report();
-    final Set<Favourites> failed=new HashSet<>(),pending=new HashSet<>();
+    final ExecutorService classifier=Executors.newSingleThreadExecutor();
+    volatile int scanId;
     final TextView status,count;
     final GridView grid;
     final Button cancel,send,toggle;
     final Map<String,Button> chips=new LinkedHashMap<>();
     final Tiles tiles=new Tiles();
-    String name="",filter="Все";
+    String name="";volatile String filter="Все";
     String nextTitle="";
     volatile boolean closed,stop,busy;
     JSONObject sets=new JSONObject();
@@ -52,21 +50,19 @@ final class Panel {
         icon(header,REFRESH,"Обновить",this::refresh);
         icon(header,SETTINGS,"Настройки",this::settings);
         icon(header,CLOSE,"Закрыть",this::close);
-        HorizontalScrollView bar=new HorizontalScrollView(a);
-        bar.setHorizontalScrollBarEnabled(false);
-        LinearLayout tools=new LinearLayout(a);
-        bar.addView(tools);root.addView(bar,new LinearLayout.LayoutParams(-1,dp(52)));
-        tools.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout tools=row(root);
         for(String title:new String[]{"Все","Новые","В наборе","Статика","Анимация"}){
             Button chip=button(tools,title,()->selectFilter(title));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(34));
-            params.setMarginEnd(dp(6));chip.setLayoutParams(params);chip.setPadding(dp(13),0,dp(13),0);
+            chip.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),title.length()+3));
+            chip.setPadding(0,0,0,0);chip.setSingleLine(true);
+            chip.setAutoSizeTextTypeUniformWithConfiguration(8,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             chips.put(title,chip);
         }
         grid=new GridView(a);
         grid.setNumColumns(4);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         grid.setVerticalScrollBarEnabled(false);
+        gallery=new Gallery(this);
         grid.setAdapter(tiles);
         grid.setOnItemClickListener((v,item,pos,id)->{
             if(busy)return;
@@ -74,9 +70,9 @@ final class Panel {
             if(!selected.remove(f))selected.add(f);
             mark();
         });
-        grid.setOnItemLongClickListener((v,item,pos,id)->{if(!busy)preview(shown.get(pos));return true;});
+        grid.setOnItemLongClickListener((v,item,pos,id)->{if(!busy)gallery.preview(shown.get(pos));return true;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
-        status=label(root,"",13);status.setTextColor(MUTED);status.setVisibility(View.GONE);
+        status=label(root,"",13);status.setTextColor(MUTED);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setVisibility(View.GONE);
         status.setOnClickListener(v->{if(!busy)diagnose();});
         status.addTextChangedListener(new android.text.TextWatcher(){
             final Runnable hide=()->status.setVisibility(View.GONE);
@@ -116,6 +112,10 @@ final class Panel {
             });
         }
         dialog.setOnDismissListener(d->close());
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){release();}
+        });
         dialog.setCanceledOnTouchOutside(false);
     }
     void show(){
@@ -125,10 +125,13 @@ final class Panel {
         refresh();
     }
     void close(){
-        if(closed)return;
-        closed=stop=true;worker.shutdownNow();pictures.shutdownNow();cache.evictAll();
-        plugin.release(this);
+        release();
         if(dialog.isShowing())dialog.dismiss();
+    }
+    void release(){
+        if(closed)return;
+        closed=stop=true;worker.shutdownNow();classifier.shutdownNow();gallery.close();
+        plugin.release(this);
     }
     int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
     LinearLayout column(){
@@ -189,13 +192,29 @@ final class Panel {
     void finish(){busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");}
     void refresh(){
         task("Читаю избранное…",()->{
-            Report snapshot=new Report();snapshot.resumeAt=report.resumeAt;report=snapshot;
+            Report snapshot=new Report();snapshot.resumeAt=report.resumeAt;
             List<Favourites> list;
             try {list=Favourites.read(a.getApplicationContext().getClassLoader(),snapshot);}
             catch(Exception|LinkageError ex){snapshot.count(Report.reason(ex));throw new Bot.Problem(0,"Нет доступа к избранному · проверьте версию 47.9.3 и откройте ⭐");}
+            snapshot.listMs=Report.ms(snapshot.start);
+            Map<String,Favourites> byId=new HashMap<>();
+            Map<String,String> ready=new HashMap<>();
+            for(Favourites f:list){
+                byId.put(f.id,f);
+                String kind=gallery.library.kinds.get(f.key);if(kind!=null)ready.put(f.id,kind);
+            }
             return ()->{
-                all.clear();all.addAll(list);selected.clear();filter="Все";verified=false;
-                formats.clear();failed.clear();pending.clear();cache.evictAll();apply();
+                int pos=grid.getFirstVisiblePosition();
+                int top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
+                List<Favourites> previous=new ArrayList<>(selected);
+                selected.clear();
+                if(snapshot.scope.equals(report.scope))for(Favourites old:previous){
+                    if(byId.containsKey(old.id))selected.add(byId.get(old.id));
+                }
+                report=snapshot;scanId++;gallery.reset();
+                all.clear();all.addAll(list);filter="Все";verified=false;
+                formats.clear();formats.putAll(ready);apply();
+                if(pos>=0&&pos<list.size())grid.setSelectionFromTop(pos,top);
                 status.setText(list.isEmpty()?"Откройте ⭐ в TikTok, прокрутите и вернитесь":"");
             };
         });
@@ -232,8 +251,28 @@ final class Panel {
             if(!verified){filter=title;sync(false);return;}
         }
         filter=title;apply();
-        if(title.equals("Статика")||title.equals("Анимация"))
-            status.setText("Формат проверен по оригиналу у "+formats.size()+" из "+all.size());
+        int scan=++scanId;
+        if((title.equals("Статика")||title.equals("Анимация"))&&formats.size()<all.size()){
+            Report current=report;
+            List<Favourites> list=new ArrayList<>(all);
+            status.setText("Определяю форматы…");
+            classifier.execute(()->{
+                Map<String,String> results=new HashMap<>();
+                for(Favourites f:list){
+                    if(current!=report||closed||scan!=scanId||!title.equals(filter))break;
+                    try{
+                        String kind=gallery.library.kinds.get(f.key);
+                        if(kind==null)kind=Media.moving(gallery.library.original(f,current))?"Анимация":"Статика";
+                        results.put(f.id,kind);
+                    }catch(Exception e){if(current.resumeAt>System.currentTimeMillis())break;continue;}
+                    if(results.size()%8==0){
+                        Map<String,String> batch=new HashMap<>(results);
+                        ui(()->{if(report==current&&scan==scanId&&title.equals(filter)){formats.putAll(batch);apply();}});
+                    }
+                }
+                ui(()->{if(report==current&&scan==scanId){formats.putAll(results);if(title.equals(filter))apply();}});
+            });
+        }
     }
     final class Tiles extends BaseAdapter {
         public int getCount(){return shown.size();}
@@ -258,78 +297,24 @@ final class Panel {
             Integer n=numbers.get(f.id);
             badge.setVisibility(n==null?View.GONE:View.VISIBLE);badge.setText(String.valueOf(n));
             image.setContentDescription("Стикер "+(i+1));
-            Bitmap hit=cache.get(f.id);
-            image.setImageBitmap(hit);
-            box.getChildAt(2).setVisibility(hit==null&&!failed.contains(f)?View.VISIBLE:View.GONE);
-            box.getChildAt(3).setVisibility(failed.contains(f)?View.VISIBLE:View.GONE);
-            if(hit==null && !closed && !failed.contains(f) && pending.add(f)){
-                Report snapshot=report;
-                pictures.execute(()->{
-                    if(closed||report!=snapshot)return;
-                    try{
-                        Bitmap picture=picture(f,snapshot);
-                        snapshot.image(f.id,true);
-                        ui(()->{if(report!=snapshot)return;
-                            pending.remove(f);cache.put(f.id,picture);notifyDataSetChanged();});
-                    }catch(Exception|OutOfMemoryError ex){
-                        snapshot.image(f.id,false);
-                        ui(()->{if(report!=snapshot)return;
-                            pending.remove(f);failed.add(f);notifyDataSetChanged();
-                            if(failed.size()==1)status.setText(Report.reason(ex)+" · Диагностика");});
-                    }
-                });
-            }
+            gallery.bind(box,f);
             return box;
         }
     }
-    Bitmap picture(Favourites f,Report snapshot)throws Exception{
-        if(!f.previews.isEmpty() && !f.previews.equals(f.urls)){
-            try{return Media.load(f.previews,snapshot,"Превью",Media::tile);}
-            catch(java.io.IOException e){
-                if(f.urls.isEmpty() || Report.reason(e).equals("HTTP 429"))throw e;
-                snapshot.count("Переход с превью на оригинал");
-            }
-        }
-        return Media.load(f.urls,snapshot,"Для сетки",bytes->{
-            Bitmap bitmap=Media.tile(bytes);
-            String kind=Media.moving(bytes)?"Анимация":"Статика";
-            ui(()->{if(snapshot==report)formats.put(f.id,kind);});
-            return bitmap;
-        });
-    }
-    void preview(Favourites f){
-        task("Открываю оригинал…",()->{
-            return Media.<Runnable>load(f.urls,report,"Просмотр",raw->{
-                android.graphics.drawable.Drawable drawable;
-                if(Media.type(raw).equals("mp4")||Media.type(raw).equals("webm"))
-                    drawable=new android.graphics.drawable.BitmapDrawable(a.getResources(),Media.tile(raw));
-                else drawable=ImageDecoder.decodeDrawable(
-                    ImageDecoder.createSource(java.nio.ByteBuffer.wrap(raw)),(decoder,info,source)->{
-                        android.util.Size s=info.getSize();
-                        int step=Math.max(s.getWidth(),s.getHeight())/512;
-                        if(step>1)decoder.setTargetSampleSize(step);
-                    });
-                report.count("Просмотр · декодировано");
-                return ()->{
-                formats.put(f.id,Media.moving(raw)?"Анимация":"Статика");
-                ImageView image=new ImageView(a);image.setImageDrawable(drawable);image.setAdjustViewBounds(true);
-                AlertDialog p=Dark.menu(a).setTitle(Media.type(raw)+" · "+raw.length/1024+" КБ")
-                    .setView(image).setPositiveButton("Закрыть",null).show();
-                if(drawable instanceof android.graphics.drawable.Animatable){
-                    android.graphics.drawable.Animatable anim=(android.graphics.drawable.Animatable)drawable;
-                    anim.start();p.setOnDismissListener(d->anim.stop());
-                }
-                };
-            });
-        });
-    }
     void session(){
+        int position=grid.getFirstVisiblePosition();
+        int top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
+        String oldFilter=filter;
         owner=prefs.getLong("owner",0);
         scope="sets."+prefs.getLong("bot",0)+"."+owner;
         try{sets=new JSONObject(prefs.getString(scope,"{}"));}catch(Exception e){sets=new JSONObject();}
         name=prefs.getString(scope+".last","");
         if(!sets.has(name)) name="";
         choose(name);
+        if(oldFilter.equals("Анимация")||oldFilter.equals("Статика")){
+            filter=oldFilter;apply();
+        }
+        if(position>=0&&position<shown.size())grid.setSelectionFromTop(position,top);
     }
     void choose(String set){
         name=set;verified=false;history=name.isEmpty()?null:new History(sets.optJSONObject(name));
@@ -342,7 +327,7 @@ final class Panel {
     }
     Bot bot()throws Exception {
         if(plugin.bot==null){
-            try{plugin.bot=new Bot(Vault.open(prefs.getString("sealed","")));}
+            try{plugin.bot=new Bot(Vault.open(prefs.getString("sealed","")),plugin.telegram);}
             catch(Exception e){throw new Bot.Problem(0,"Подключите бота в настройках");}
         }
         return plugin.bot;
@@ -353,8 +338,9 @@ final class Panel {
     }
     void settings(){
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
-            "Наборы","Диагностика","Очистить кэш превью","Сбросить историю","Отключить и удалить данные"};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.2.1":prefs.getString("profile","")+
+            "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
+            "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл")};
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.0":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -365,12 +351,29 @@ final class Panel {
                             if(e.length()>0)prefs.edit().putString("emoji",e.getText().toString()).apply();});break;
                     case 2:packs();break;
                     case 3:diagnose();break;
-                    case 4:cache.evictAll();status.setText("Кэш очищен");break;
+                    case 4:
+                        task("Размер кэша…",()->{
+                            long kb=gallery.library.files.used()/1024;
+                            return ()->ask("Кэш TT2TG",kb+" КиБ на диске · "+gallery.library.thumbs.size()/1024+" КиБ в памяти. Очистить кэш всех аккаунтов?",null,"Очистить",()->
+                                task("Очистка…",()->{gallery.library.clear();return ()->status.setText("Кэш очищен");}));
+                        });break;
+                    case 7:
+                        if(plugin.bot==null&&!prefs.contains("sealed"))connect(true);
+                        else task("Проверяю Telegram…",()->{
+                            JSONObject me=bot().check(true);
+                            return ()->status.setText("Соединение установлено · @"+me.optString("username"));
+                        });
+                        break;
+                    case 8:
+                        gallery.autoplay=!gallery.autoplay;
+                        prefs.edit().putBoolean("autoplay",gallery.autoplay).apply();
+                        gallery.pause();gallery.noMotion.clear();gallery.schedule();
+                        status.setText(gallery.autoplay?"Автопроигрывание включено":"Автопроигрывание выключено");break;
                     default:
                         ask(items[i],"Наборы в Telegram сохранятся. Локальные соответствия будут потеряны.",null,"Удалить",()->{
                             if(i==5){prefs.edit().remove(scope).apply();session();}
                             else {
-                                plugin.bot=null;prefs.edit().clear().apply();session();
+                                plugin.bot=null;plugin.telegram.clear();prefs.edit().clear().apply();session();
                                 task("Удаляю ключ…",()->{Vault.clear();return ()->status.setText("Telegram отключён");});
                             }
                         });
@@ -384,7 +387,7 @@ final class Panel {
                 for(android.media.MediaCodecInfo info:new android.media.MediaCodecList(0).getCodecInfos())
                     if(info.isEncoder())for(String t:info.getSupportedTypes())if("video/x-vnd.on2.vp9".equals(t))enc++;
             }catch(RuntimeException e){enc=-1;}
-            String text=report.summary(all.size())+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
+            String text=plugin.telegram.summary()+"\n\n"+report.summary(all.size())+report.stats(gallery.library.files.used())+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
             return ()->{
                 LinearLayout p=column();
                 label(p,text,14).setTextIsSelectable(true);
@@ -396,34 +399,36 @@ final class Panel {
             };
         });
     }
-    void connect(){
+    void connect(){connect(false);}
+    void connect(boolean probe){
         LinearLayout p=column();
-        label(p,"Откройте @BotFather → /newbot. Задайте имя и адрес с окончанием bot. Используйте отдельного бота. Процесс мода имеет доступ к токену.",15);
+        label(p,"Откройте @BotFather → /newbot. Выберите доступный адрес в BotFather. Используйте отдельного бота. Процесс мода имеет доступ к токену.",15);
         button(p,"Открыть BotFather",()->open("https://t.me/BotFather"));
         EditText token=input(p,"","Токен бота");
         token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         token.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         token.setSaveEnabled(false);
         CheckBox remember=new CheckBox(a);remember.setTextColor(WHITE);remember.setButtonTintList(android.content.res.ColorStateList.valueOf(PINK));remember.setText("Сохранить через Android Keystore");add(p,remember);
-        ask("Подключить Telegram",null,p,"Проверить",()->{
-            String key=token.getText().toString().trim();token.setText("");
+        ask(probe?"Проверить подключение":"Подключить Telegram",null,p,"Проверить",()->{
+            String key=Bot.clean(token.getText().toString());token.setText("");
             boolean persist=remember.isChecked();
             task("Проверяю бота…",()->{
-                Bot client=new Bot(key);
-                JSONObject me=client.info("getMe");
+                Bot client=new Bot(key,plugin.telegram);
+                JSONObject me=client.check(probe);
                 String username=me.getString("username");
-                if(!client.info("getWebhookInfo").getString("url").isEmpty())
-                    throw new Bot.Problem(409,"У бота активен webhook. Создайте отдельного бота");
                 String code=Bot.randomCode();
                 long expires=android.os.SystemClock.elapsedRealtime()+300000;
                 return ()->ask(me.optString("first_name")+" · @"+username,
-                    "Нажмите Start в Telegram и вернитесь сюда в течение пяти минут.",null,"Открыть",()->{
-                        open("https://t.me/"+username+"?start="+code);
+                    "Проверка пройдена. Нажмите Start в Telegram и вернитесь сюда в течение пяти минут.",null,"Открыть",()->{
+                        open(Bot.start(username,code));
                         ask("Подтверждение","После запуска бота проверьте код.",null,"Проверить",()->
                             task("Ищу код…",()->{
                                 JSONArray updates=(JSONArray)client.request("getUpdates",Bot.args("timeout",4,"limit",100),null);
                                 JSONObject user=Bot.owner(updates,code,android.os.SystemClock.elapsedRealtime(),expires);
-                                if(user==null)throw new Bot.Problem(0,"Код отсутствует или истёк. Подключите бота заново");
+                                if(user==null){
+                                    plugin.telegram.add("Привязка · нет действующего кода в личном чате");
+                                    throw new Bot.Problem(0,"Код отсутствует или истёк. Подключите бота заново");
+                                }
                                 long id=user.getLong("id");
                                 String profile="@"+username+" · "+user.optString("first_name")+" "+user.optString("last_name");
                                 return ()->ask("Ваш аккаунт?",profile+"\nTelegram ID "+id,null,"Подключить",()->
@@ -432,6 +437,7 @@ final class Panel {
                                             .putString("username",username).putString("profile",profile).remove("sealed");
                                         if(persist)edit.putString("sealed",Vault.seal(key));
                                         if(!edit.commit())throw new java.io.IOException();
+                                        plugin.telegram.add("Привязка · подтверждена");
                                         return ()->{plugin.bot=client;session();status.setText("Подключён "+profile);};
                                     }));
                             }));
@@ -486,6 +492,25 @@ final class Panel {
             };
         });
     }
+    void convert(Favourites f){convert(f,0);}
+    void convert(Favourites f,int mode){
+        task("Тест WebM…",()->{
+            byte[] raw=gallery.library.original(f,report);
+            if(!Media.moving(raw))return ()->status.setText("Выберите анимацию");
+            try{
+                byte[] webm=Motion.convert(raw,report,mode);
+                return ()->ask("Тест WebM",report.conversion,null,"Сохранить",()->
+                    task("Сохраняю WebM…",()->{
+                        Uri uri=Media.save(a,f.id,webm);
+                        return ()->ask("WebM сохранён","Загрузки → TT2TG",null,"Открыть",()->
+                            a.startActivity(new Intent(Intent.ACTION_VIEW,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));
+                    }));
+            }catch(Motion.LongClip e){
+                return ()->Dark.menu(a).setTitle("Анимация длиннее 3 секунд")
+                    .setItems(new String[]{"Первые 3 секунды","Ускорить до 3 секунд"},(d,i)->convert(f,i+1)).show();
+            }catch(Exception e){return ()->ask("Тест WebM",report.conversion,null,null,null);}
+        });
+    }
     void runSelection(boolean telegram){
         if(selected.isEmpty()){status.setText("Сначала выберите стикеры");return;}
         List<Favourites> batch=new ArrayList<>(selected);
@@ -501,6 +526,12 @@ final class Panel {
         EditText title=create?input(p,nextTitle,"Название"):null;
         EditText key=create?input(p,"tt"+UUID.randomUUID().toString().substring(0,8)+suffix,"Короткое имя"):null;
         EditText emoticon=input(p,prefs.getString("emoji","🙂"),"Эмодзи");
+        int[] mode={0};
+        String[] policy={"Дольше 3 с · пропустить","Обрезать до 3 с","Ускорить до 3 с"};
+        Button clips=button(p,policy[0],()->{});
+        clips.setOnClickListener(v->Dark.menu(a).setTitle("Длинные анимации").setItems(policy,(d,i)->{
+            mode[0]=i;clips.setText(policy[i]);
+        }).show());
         ask(create?"Создать набор":"Добавить в "+history.data.optString("title"),
             "Выбрано "+batch.size()+" · владелец "+owner+". Неподдерживаемые форматы будут пропущены.",p,"Проверить",()->{
                 String set=create?key.getText().toString().trim():name;
@@ -534,7 +565,7 @@ final class Panel {
                         (batch.size()>n?"\nОстаток можно поместить в следующий набор отдельно.":"");
                     return ()->ask(label==null?set:label,summary,null,"Опубликовать",()->{
                         selected.clear();selected.addAll(batch);mark();
-                        task("Подготовка…",()->publish(client,h,batch,set,label,emoji,n));
+                        task("Подготовка…",()->publish(client,h,batch,set,label,emoji,n,mode[0]));
                     });
                 });
             });
@@ -557,7 +588,7 @@ final class Panel {
             if(stop)break;
             progress(++index,batch.size());
             try{
-                byte[] raw=Media.download(f,report);
+                byte[] raw=gallery.library.original(f,report);
                 if(stop)break;
                 lastFile=Media.save(a,f.id,raw);saved.add(f);
                 String type=Media.moving(raw)?"Анимация":"Статика";
@@ -569,14 +600,14 @@ final class Panel {
         return ()->{selected.removeAll(saved);mark();status.setText(report);if(file!=null)ask("Оригиналы",report,null,"Открыть последний",()->
             a.startActivity(new Intent(Intent.ACTION_VIEW,file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));};
     }
-    Runnable publish(Bot client,History h,List<Favourites> batch,String set,String title,String emoji,int limit)throws Exception{
+    Runnable publish(Bot client,History h,List<Favourites> batch,String set,String title,String emoji,int limit,int mode)throws Exception{
         List<Favourites> done=new ArrayList<>();
         int skipped=0,unsupported=0;
         String error="";
         for(int i=0;i<limit && !stop;i++){
             Favourites f=batch.get(i);progress(i+1,limit);
             try{
-                byte[] raw=Media.download(f,report);
+                byte[] raw=gallery.library.original(f,report);
                 String hash=Media.hash(raw);
                 if(h.duplicate(hash)){
                     h.record(f.id,hash,h.data.getString("sha"+hash));save();skipped++;done.add(f);continue;
@@ -584,7 +615,7 @@ final class Panel {
                 boolean video=Media.moving(raw);
                 ui(()->formats.put(f.id,video?"Анимация":"Статика"));
                 byte[] converted;
-                try{converted=video?Motion.convert(raw):Media.sticker(raw);}
+                try{converted=video?Motion.convert(raw,report,mode):Media.sticker(raw);}
                 catch(Exception unsupportedFormat){
                     report.count("Конвертация · "+Media.type(raw)+" · "+Report.reason(unsupportedFormat));
                     unsupported++;continue;
