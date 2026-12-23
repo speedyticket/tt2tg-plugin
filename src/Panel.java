@@ -32,7 +32,7 @@ final class Panel {
     final Map<String,Button> chips=new LinkedHashMap<>();
     final Tiles tiles=new Tiles();
     String name="";volatile String filter="Все";
-    String nextTitle="";
+    final TextView target;
     volatile boolean closed,stop,busy;
     JSONObject sets=new JSONObject();
     String scope,savedSets;
@@ -50,6 +50,12 @@ final class Panel {
         icon(header,REFRESH,"Обновить",this::refresh);
         icon(header,SETTINGS,"Настройки",this::settings);
         icon(header,CLOSE,"Закрыть",this::close);
+        LinearLayout picker=row(root);picker.setBackground(shape(GRAY,dp(14)));
+        target=label(picker,"Мои наборы",15);
+        target.setSingleLine();target.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        target.setPadding(dp(14),0,0,0);
+        target.setOnClickListener(v->{if(!busy)guard(this::packs);});
+        icon(picker,DOWN,"Выбрать набор",this::packs);
         LinearLayout tools=row(root);
         for(String title:new String[]{"Все","Новые","В наборе","Статика","Анимация"}){
             Button chip=button(tools,title,()->selectFilter(title));
@@ -90,7 +96,6 @@ final class Panel {
         });
         toggle.setLayoutParams(new LinearLayout.LayoutParams(dp(94),dp(48)));
         style(toggle,BLACK,dp(12));
-        icon(actions,PACK,"Наборы Telegram",this::packs);
         icon(actions,SAVE,"Скачать оригиналы",()->runSelection(false));
         send=button(actions,"В Telegram",()->runSelection(true));
         style(send,PINK,dp(13));send.setTextSize(15);
@@ -122,7 +127,7 @@ final class Panel {
         dialog.show();
         dialog.getWindow().setLayout(-1,-1);
         session();
-        refresh();
+        watchNetwork();refresh();
     }
     void close(){
         release();
@@ -131,6 +136,7 @@ final class Panel {
     void release(){
         if(closed)return;
         closed=stop=true;worker.shutdownNow();classifier.shutdownNow();gallery.close();
+        if(listener!=null)try{network.unregisterNetworkCallback(listener);}catch(RuntimeException ignored){}
         plugin.release(this);
     }
     int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
@@ -189,13 +195,16 @@ final class Panel {
             }
         });
     }
-    void finish(){busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");}
+    void finish(){busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");mark();}
     void refresh(){
         task("Читаю избранное…",()->{
             Report snapshot=new Report();snapshot.resumeAt=report.resumeAt;
             List<Favourites> list;
             try {list=Favourites.read(a.getApplicationContext().getClassLoader(),snapshot);}
-            catch(Exception|LinkageError ex){snapshot.count(Report.reason(ex));throw new Bot.Problem(0,"Нет доступа к избранному · проверьте версию 47.9.3 и откройте ⭐");}
+            catch(Exception|LinkageError ex){
+                snapshot.count(Report.reason(ex));
+                return ()->{status.setText("Нет доступа к избранному · проверьте версию 47.9.3 и откройте ⭐");recover();};
+            }
             snapshot.listMs=Report.ms(snapshot.start);
             Map<String,Favourites> byId=new HashMap<>();
             Map<String,String> ready=new HashMap<>();
@@ -212,10 +221,11 @@ final class Panel {
                     if(byId.containsKey(old.id))selected.add(byId.get(old.id));
                 }
                 report=snapshot;scanId++;gallery.reset();
-                all.clear();all.addAll(list);filter="Все";verified=false;
+                all.clear();all.addAll(list);
                 formats.clear();formats.putAll(ready);apply();
                 if(pos>=0&&pos<list.size())grid.setSelectionFromTop(pos,top);
                 status.setText(list.isEmpty()?"Откройте ⭐ в TikTok, прокрутите и вернитесь":"");
+                recover();
             };
         });
     }
@@ -226,7 +236,11 @@ final class Panel {
         head.setSpan(new android.text.style.ForegroundColorSpan(MUTED),9,head.length(),0);
         head.setSpan(new android.text.style.RelativeSizeSpan(.72f),9,head.length(),0);
         count.setText(head);
-        send.setText(selected.isEmpty()?"В Telegram":"В Telegram · "+selected.size());
+        boolean resume=history!=null&&Transfer.unfinished(history.data);
+        target.setText(history==null?"Мои наборы · Выбрать":history.data.optString("title",name)+"  ·  "+
+            (history.data.has("creation")?"Создание":history.data.optString("count","—")+" / 120"));
+        send.setText(resume?"Продолжить экспорт":(history==null?"Создать набор":"Добавить")+
+            (selected.isEmpty()?"":" · "+selected.size()));
         toggle.setText(selected.isEmpty()?"Выбрать все":"Снять");
         for(Map.Entry<String,Button> chip:chips.entrySet()){
             boolean active=filter.equals(chip.getKey());
@@ -236,6 +250,7 @@ final class Panel {
         tiles.notifyDataSetChanged();
     }
     void apply(){
+        int pos=grid.getFirstVisiblePosition(),top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
         shown.clear();
         for(Favourites f:all){
             boolean known=history!=null && history.known(f.id);
@@ -244,11 +259,12 @@ final class Panel {
                 filter.equals(formats.get(f.id)))shown.add(f);
         }
         mark();
+        if(pos>0&&pos<shown.size())grid.setSelectionFromTop(pos,top);
     }
     void selectFilter(String title){
         if(title.equals("В наборе")||title.equals("Новые")){
             if(name.isEmpty()){packs();return;}
-            if(!verified){filter=title;sync(false);return;}
+            if(!verified||System.currentTimeMillis()-history.data.optLong("synced")>60000){filter=title;sync(false);return;}
         }
         filter=title;apply();
         int scan=++scanId;
@@ -304,7 +320,6 @@ final class Panel {
     void session(){
         int position=grid.getFirstVisiblePosition();
         int top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
-        String oldFilter=filter;
         owner=prefs.getLong("owner",0);
         scope="sets."+prefs.getLong("bot",0)+"."+owner;
         savedSets=prefs.getString(scope,"{}");
@@ -312,16 +327,18 @@ final class Panel {
         name=prefs.getString(scope+".last","");
         if(!sets.has(name)) name="";
         choose(name);
-        if(oldFilter.equals("Анимация")||oldFilter.equals("Статика")){
-            filter=oldFilter;apply();
-        }
         if(position>=0&&position<shown.size())grid.setSelectionFromTop(position,top);
     }
     void choose(String set){
         name=set;verified=false;history=name.isEmpty()?null:new History(sets.optJSONObject(name));
         prefs.edit().putString(scope+".last",name).apply();
 
-        filter="Все";apply();
+        if(set.isEmpty()&&(filter.equals("Новые")||filter.equals("В наборе")))filter="Все";
+        apply();
+    }
+    void activate(String key,History h){
+        name=key;history=h;verified=h.data.has("synced");
+        prefs.edit().putString(scope+".last",key).apply();apply();
     }
     void save()throws Exception{save(sets);}
     void save(JSONObject updated)throws Exception{
@@ -333,7 +350,7 @@ final class Panel {
             savedSets=next;sets=updated;
         }
     }
-    Bot bot()throws Exception {
+    synchronized Bot bot()throws Exception {
         if(plugin.bot==null){
             try{plugin.bot=new Bot(Vault.open(prefs.getString("sealed","")),plugin.telegram);}
             catch(Exception e){throw new Bot.Problem(0,"Подключите бота в настройках");}
@@ -358,7 +375,7 @@ final class Panel {
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
             "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.5":prefs.getString("profile","")+
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.4.0":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -457,7 +474,7 @@ final class Panel {
                                         if(persist)edit.putString("sealed",Vault.seal(key));
                                         if(!edit.commit())throw new java.io.IOException();
                                         plugin.telegram.add("Привязка · подтверждена");
-                                        return ()->{plugin.bot=client;session();status.setText("Подключён "+profile);};
+                                        return ()->{plugin.bot=client;session();status.setText("Подключён "+profile);recover();};
                                     }));
                             }));
                     });
@@ -530,7 +547,8 @@ final class Panel {
         label(p,details(history.data,name),16);
         ScrollView scroll=new ScrollView(a);scroll.addView(p);
         AlertDialog d=Dark.menu(a).setView(scroll).setNegativeButton("Закрыть",null).create();
-        button(p,"Состав с сервера",()->{d.dismiss();new ServerView(this).show();}).setTextColor(PINK);
+        button(p,"Стикеры",()->{d.dismiss();new ServerView(this).show();}).setTextColor(PINK);
+        button(p,"Создать копию",()->{d.dismiss();new PacksView(this).create(name);});
         button(p,"Обновить",()->{d.dismiss();sync(false,true);});
         button(p,"Открыть в Telegram",()->link(name,false));
         if(history.needsReview()){
@@ -550,9 +568,7 @@ final class Panel {
                         selected.clear();selected.addAll(old);filter="Все";apply();
                         int mode=ClipPolicy.read(prefs);
                         task("Сверяю историю…",()->{
-                            PackExport run=operation(bot(),history,name,null,old.size(),true);
-                            if(!prepare(run))return ()->new ServerView(this).review();
-                            return publish(run,old,"",mode);
+                            return audit(old,mode);
                         });
                     });
             });
@@ -564,33 +580,15 @@ final class Panel {
         d.show();
     }
     void packs(){
-        if(owner==0){connect();return;}
-        List<String> options=new ArrayList<>(Arrays.asList("Новый набор","Подключить по ссылке"));
-        List<String> ids=new ArrayList<>();
-        for(Iterator<String> it=sets.keys();it.hasNext();){
-            String key=it.next();ids.add(key);options.add(sets.optJSONObject(key).optString("title",key)+"\n"+key);
-        }
-        Dark.menu(a).setTitle("Мои наборы").setItems(options.toArray(new String[0]),(d,i)->guard(()->{
-            if(i==0){nextTitle="";choose("");runSelection(true);}
-            else if(i==1){
-                LinearLayout p=column();EditText link=input(p,"","https://t.me/addstickers/…");
-                ask("Набор этого бота","Соответствия исходникам могут быть потеряны. Проверьте набор вручную.",p,"Проверить",()->{
-                    String key=existing(Packs.address(link.getText().toString(),prefs.getString("username","")));
-                    if(!Bot.validName(key,prefs.getString("username",""))){status.setText("Проверьте ссылку и владельца бота");return;}
-                    attachPack(key);
-                });
-            } else {
-                choose(ids.get(i-2));
-                packMenu();
-            }
-        })).show();
+        if(!connected()){connect();return;}
+        new PacksView(this).show();
     }
     void attachPack(String key){
         task("Проверяю набор…",()->{
             JSONObject data=sets.optJSONObject(key);
             History h=new History(data==null?new JSONObject():data);
-            h.sync(key,bot().get(key));h.reconcile(bot());sets.put(key,h.data);save();
-            return ()->{choose(key);history=h;verified=true;packMenu();};
+            transfer(h,key).recover();
+            return ()->{activate(key,h);};
         });
     }
     void link(String set,boolean copy){
@@ -601,29 +599,24 @@ final class Panel {
     void sync(boolean select){sync(select,false);}
     void sync(boolean select,boolean showPack){
         if(name.isEmpty()){status.setText("Выберите существующий набор");return;}
-        task("Сверяю состав…",()->{
-            try{history.sync(name,bot().get(name));}
+        if(!connected()){connect();return;}
+        if("draft".equals(history.data.optString("creation"))){status.setText("Продолжите создание набора");return;}
+        task("Обновляю набор…",()->{
+            Transfer run=transfer(history,name);
+            try{run.recover();}
             catch(Bot.Problem e){
-                if(e.issue==Bot.Issue.MISSING)return ()->missing(name);
+                if(e.issue==Bot.Issue.MISSING&&!history.data.has("creation"))return ()->missing(name);
                 throw e;
             }
-            JSONObject previous=history.data.optJSONObject("pending");
-            boolean certain=history.reconcile(bot());save();
-            if(previous!=null)plugin.telegram.add("Сверка · "+history.verification);
-            plugin.telegram.add("getStickerSet · "+history.count+" из "+History.LIMIT+
-                (certain?"":" · операция не подтверждена"));
             return ()->{
                 verified=true;
-                if(previous!=null&&certain)selected.removeIf(f->f.id.equals(previous.optString("id")));
-                if(select&&certain){
+                selected.removeIf(f->run.finished.contains(f.id));
+                if(select){
                     selected.clear();filter="Все";
                     for(Favourites f:all)if(history.automatic(f.id))selected.add(f);
                 }
                 apply();
-                status.setText(certain?"В наборе "+history.count+" из "+History.LIMIT:"Осталась неподтверждённая операция. Сверьте набор");
-                if(previous!=null&&certain)status.setText("Стикер подтверждён · повторная отправка не нужна");
                 if(showPack)packMenu();
-                else if(!certain)new ServerView(this).review();
             };
         });
     }
@@ -646,139 +639,154 @@ final class Panel {
             }catch(Exception e){return ()->ask("Тест WebM",report.conversion,null,null,null);}
         });
     }
-    PackExport operation(Bot client,History h,String set,String title,int size,boolean review){
-        return new PackExport(client,h,owner,set,title,size,review,discard->{
-            if(discard)sets.remove(set);else sets.put(set,h.data);
-            save();
-        },Thread::sleep);
-    }
-    boolean prepare(PackExport run)throws Exception{
-        try{
-            if(run.prepare())return true;
-            plugin.lastExport=run.diagnostics();return false;
-        }catch(Exception e){run.fail(0,e);plugin.lastExport=run.diagnostics();throw e;}
-    }
-    void conflict(String set,String title,String emoji,JSONObject remote){
-        String key=existing(set);
-        boolean local=sets.has(key);
-        String message=remote!=null?"В Telegram уже есть набор с этим адресом.\n"+remote.optString("title"):
-            local?"Адрес остался в истории TT2TG. Telegram не нашёл набор. Можно убрать запись и проверить адрес снова.":
-            "Telegram отклонил этот адрес при создании. Удаление прежнего набора не гарантирует, что адрес доступен.";
-        LinearLayout p=column();
-        label(p,message+"\n"+set+"\n\nНазвание можно оставить прежним.",15);
-        ScrollView scroll=new ScrollView(a);scroll.addView(p);
-        AlertDialog d=Dark.menu(a).setTitle("Адрес недоступен").setView(scroll).setNegativeButton("Отмена",null).create();
-        button(p,"Другой адрес",()->{
-            d.dismiss();editDraft(title,Packs.alternative(set,prefs.getString("username","")),emoji);
-        }).setTextColor(PINK);
-        if(remote!=null)
-            button(p,local?"Перейти к набору":"Подключить существующий набор",()->{d.dismiss();attachPack(key);});
-        else if(local)
-            button(p,"Убрать запись",()->{d.dismiss();forget(key,"",()->editDraft(title,set,emoji));});
-        d.show();
-    }
-    void editDraft(String title,String set,String emoji){
-        if(closed||busy)return;
-        nextTitle=title;
-        runSelection(true,set,emoji);
-    }
-    void runSelection(boolean telegram){runSelection(telegram,"",prefs.getString("emoji","🙂"));}
-    void runSelection(boolean telegram,String draftAddress,String draftEmoji){
+    void runSelection(boolean telegram){
+        if(telegram&&history!=null&&Transfer.unfinished(history.data)){resume();return;}
         if(selected.isEmpty()){status.setText("Сначала выберите стикеры");return;}
         List<Favourites> batch=new ArrayList<>(selected);
         if(!telegram){
             ask("Скачать оригиналы",batch.size()+" шт. · Download/TT2TG",null,"Скачать",()->
                 task("Скачиваю…",()->download(batch)));
-            return;
-        }
-        if(owner==0){connect();return;}
-        boolean create=name.isEmpty();
-        String username=prefs.getString("username","");
-        LinearLayout p=column();
-        EditText title=create?input(p,nextTitle,"Название"):null;
-        EditText key=create?input(p,draftAddress.isEmpty()?Packs.alternative("",username):draftAddress,"Короткое имя"):null;
-        if(create){
-            label(p,"Можно ввести только начало ссылки. Окончание _by_"+username+" добавится автоматически.",13).setTextColor(MUTED);
-            button(p,"Другой адрес",()->key.setText(Packs.alternative(Packs.address(key.getText().toString(),username),username)));
-        }
-        EditText emoticon=input(p,draftEmoji,"Эмодзи");
-        Button clips=button(p,clipLabel(),()->{});
-        clips.setOnClickListener(v->clipMenu(clips));
-        ask(create?"Создать набор":"Добавить в "+history.data.optString("title"),
-            "Выбрано "+batch.size()+" · владелец "+owner+". Неподдерживаемые форматы будут пропущены.",p,"Проверить",()->{
-                String set=create?Packs.address(key.getText().toString(),username):name;
-                String label=create?title.getText().toString().trim():null;
-                String emoji=emoticon.getText().toString().trim();
-                String issue=!Bot.validName(set,username)?"Адрес должен начинаться с латинской буквы. Допустимы латиница, цифры и одиночные подчёркивания. Максимум 64 символа вместе с окончанием.":
-                    emoji.isEmpty()?"Укажите эмодзи":create&&(label.isEmpty()||label.length()>64)?"Название должно содержать от 1 до 64 символов":null;
-                if(issue!=null){
-                    if(create)ask("Проверьте данные",issue,null,"Исправить",()->editDraft(label,set,emoji));
-                    else status.setText(issue);
-                    return;
-                }
-                task("Проверяю набор…",()->{
-                    Bot client=bot();
-                    if(create){
-                        JSONObject remote;
-                        try{remote=Packs.lookup(client,set);}
-                        catch(Bot.Problem e){
-                            plugin.lastExport="Проверка адреса · "+e.getMessage()+" · файлов отправлено 0";
-                            return ()->ask("Не удалось проверить адрес",e.getMessage(),null,"К форме",()->editDraft(label,set,emoji));
-                        }
-                        if(stop)return ()->{};
-                        if(remote!=null||sets.has(existing(set))){
-                            plugin.lastExport="Проверка адреса · "+(remote!=null?"найден набор Telegram":"сохранена локальная запись")+
-                                " · выбрано "+batch.size()+" · отправлено файлов 0";
-                            return ()->conflict(set,label,emoji,remote);
-                        }
-                        plugin.telegram.add("Проверка адреса · набор не найден, адрес проверит Telegram при создании");
-                    }
-                    History h=create?new History(new JSONObject().put("title",label)):history;
-                    PackExport run=operation(client,h,set,label,batch.size(),false);
-                    try{if(!prepare(run))return ()->new ServerView(this).review();}
-                    catch(Bot.Problem e){
-                        if(!create&&e.issue==Bot.Issue.MISSING)return ()->missing(set);
-                        throw e;
-                    }
-                    int removed=0,legacy=0,known=0;
-                    for(int i=0;i<batch.size();i++){
-                        String id=batch.get(i).id;
-                        if(run.known(i+1,id))known++;
-                        else if(h.removed(id))removed++;
-                        else if(h.legacy(id))legacy++;
-                    }
-                    int free=History.LIMIT-h.count;
-                    int remaining=batch.size()-known-run.heldCount();
-                    if(remaining==0){
-                        plugin.lastExport=run.diagnostics();
-                        if(run.heldCount()>0)return ()->new ServerView(this).review();
-                        return ()->{selected.removeAll(batch);apply();status.setText("Уже в наборе · "+batch.size());};
-                    }
-                    if(free<=0){
-                        run.note(0,"Набор заполнен");plugin.lastExport=run.diagnostics();
-                        batch.removeIf(f->h.review(f.id)!=null||(h.known(f.id)&&!h.removed(f.id)));
-                        return ()->ask("Набор заполнен","Создать следующий?",null,"Создать",()->nextPack(h,batch));
-                    }
-                    String summary=(create?"t.me/addstickers/"+set+"\n":"")+"К проверке "+remaining+" · уже есть "+known+" · свободно "+free+
-                        (run.heldCount()>0?"\nЖдут сверки, повторно не отправятся · "+run.heldCount():"")+
-                        (removed>0?"\nПовторно выбраны удалённые вручную · "+removed:"")+
-                        (legacy>0?"\nИз старой истории · "+legacy+". Файлы будут сверены заново. Отсутствующие могут вернуться в набор.":"")+
-                        (remaining>free?"\nОстаток можно поместить в следующий набор отдельно.":"");
-                    int mode=ClipPolicy.read(prefs);
-                    return ()->ask(label==null?set:label,summary,null,"Опубликовать",()->
-                        task("Подготовка…",()->publish(run,batch,emoji,mode)));
-                });
-            });
+        }else if(!connected())connect();
+        else if(name.isEmpty())new PacksView(this).create("");
+        else if(history.data.has("creation"))sync(false);
+        else task("Добавляю стикеры…",()->{
+            Transfer run=transfer(history,name);
+            run.start(ids(batch),prefs.getString("emoji","🙂"),ClipPolicy.read(prefs),report.scope);
+            return execute(run,null);
+        });
     }
-    void nextPack(History h,List<Favourites> remaining){
-        List<Favourites> copy=new ArrayList<>(remaining);
-        selected.clear();selected.addAll(copy);
-        String old=h.data.optString("title","TT2TG");
-        java.util.regex.Matcher m=java.util.regex.Pattern.compile(" · ([0-9]{1,5})$").matcher(old);
-        int part=2;
-        if(m.find()){part=Integer.parseInt(m.group(1))+1;old=old.substring(0,m.start());}
-        nextTitle=old.substring(0,Math.min(54,old.length()))+" · "+part;
-        choose("");runSelection(true);
+    boolean connected(){return owner!=0&&(plugin.bot!=null||prefs.contains("sealed"));}
+    List<String> ids(List<Favourites> batch){
+        List<String> ids=new ArrayList<>();
+        for(Favourites f:batch)ids.add(f.id);
+        return ids;
+    }
+    void resume(){
+        if(!connected()){connect();return;}
+        if(history==null)return;
+        task("Продолжаю экспорт…",()->{
+            Transfer run=transfer(history,name);
+            if(run.draft()&&Packs.lookup(bot(),name)!=null){
+                run.rejected=new Bot.Problem(400,"Адрес занят",Bot.Issue.OCCUPIED);
+                return conflict(run,null);
+            }
+            return execute(run,null);
+        });
+    }
+    Transfer transfer(History h,String key)throws Exception{
+        Map<String,Favourites> lookup=new HashMap<>();
+        for(Favourites f:all)lookup.put(f.id,f);
+        return new Transfer(bot(),h,owner,key,new Transfer.Hooks(){
+            public void save()throws Exception{sets.put(key,h.data);Panel.this.save();}
+            public boolean stop(){return stop||closed||Thread.currentThread().isInterrupted();}
+            public void progress(String phase,int i,int total){
+                ui(()->status.setText(phase+(total==0?"…":" · "+i+" / "+total)));
+            }
+            public byte[] original(String id)throws Exception{
+                Favourites item=lookup.get(id);
+                if(item==null||!report.scope.equals(h.data.optString("account",report.scope)))
+                    throw new Bot.Problem(0,"Откройте избранное в исходном аккаунте TikTok и обновите список");
+                return gallery.library.original(item,report);
+            }
+            public byte[] convert(String id,byte[] raw,int mode)throws Exception{
+                boolean video=Media.moving(raw);
+                ui(()->formats.put(id,video?"Анимация":"Статика"));
+                return video?Motion.convert(raw,report,mode):Media.sticker(raw);
+            }
+        });
+    }
+    Runnable conflict(Transfer run,PacksView form)throws Exception{
+        PacksView draft=form==null?new PacksView(this):form;
+        draft.restore(run);
+        if(sets.has(run.name))save(Packs.without(sets,run.name));
+        return ()->{
+            if(name.equals(run.name))choose("");
+            draft.form(Transfer.message(run.rejected.getMessage()),run.rejected.issue==Bot.Issue.OCCUPIED);
+        };
+    }
+    Runnable execute(Transfer run,PacksView form)throws Exception{
+        try{run.run();}
+        catch(Exception e){
+            if(run.rejected!=null)return conflict(run,form);
+            if(e instanceof Bot.Problem&&((Bot.Problem)e).issue==Bot.Issue.MISSING&&!run.data.has("creation"))
+                return ()->missing(run.name);
+            String message=Transfer.message(Transfer.reason(e));
+            return ()->{
+                if(sets.has(run.name))choose(run.name);
+                status.setText(message+(Transfer.unfinished(run.data)?" · Можно продолжить":""));
+            };
+        }finally{plugin.lastExport=run.diagnostics();}
+        if(run.draft()&&!Transfer.unfinished(run.data)){
+            run.rejected=new Bot.Problem(400,run.issue.isEmpty()?"Нет подходящих файлов":run.issue);
+            return conflict(run,form);
+        }
+        return ()->{
+            activate(run.name,run.h);
+            selected.removeIf(f->run.finished.contains(f.id));
+            apply();
+            if(stop){status.setText("Остановлено · прогресс сохранён");return;}
+            if(run.data.has("creation")){status.setText("Проверим создание при следующем обновлении");return;}
+            new PacksView(this).result(run);
+        };
+    }
+    Runnable audit(List<Favourites> old,int mode)throws Exception{
+        Transfer run=transfer(history,name);
+        run.recover();
+        int n=0;
+        for(Favourites item:old){
+            if(stop)break;
+            progress(++n,old.size());
+            if(!history.legacy(item.id)||history.review(item.id)!=null)continue;
+            try{
+                byte[] raw=gallery.library.original(item,report);
+                String hash=Media.hash(raw);
+                JSONObject upload=bot().upload(owner,run.hooks.convert(item.id,raw,mode));
+                String uid=History.identifier(upload,"file_unique_id");
+                if(history.contains(uid,History.identifier(upload,"file_id")))history.record(item.id,hash,uid);
+            }catch(Bot.Problem e){if(e.code!=400)throw e;}
+            catch(Exception e){report.count(Report.reason(e));}
+        }
+        save();
+        return ()->{selected.removeIf(f->history.known(f.id)&&!history.removed(f.id));apply();status.setText("Проверка истории завершена");};
+    }
+    android.net.ConnectivityManager network;
+    android.net.ConnectivityManager.NetworkCallback listener;
+    long lastRecovery;
+    void watchNetwork(){
+        try{
+            network=a.getSystemService(android.net.ConnectivityManager.class);
+            listener=new android.net.ConnectivityManager.NetworkCallback(){
+                public void onAvailable(android.net.Network n){
+                    ui(()->grid.postDelayed(()->{if(!closed&&!busy&&dialog.getWindow().getDecorView().hasWindowFocus()&&System.currentTimeMillis()-lastRecovery>15000)recover();},1500));
+                }
+            };
+            network.registerDefaultNetworkCallback(listener);
+        }catch(RuntimeException ignored){listener=null;}
+    }
+    void recover(){
+        if(closed||busy||!connected())return;
+        lastRecovery=System.currentTimeMillis();
+        List<String> pending=new ArrayList<>();
+        for(Iterator<String> it=sets.keys();it.hasNext();){
+            String key=it.next();
+            JSONObject data=sets.optJSONObject(key);
+            if(data!=null&&(new History(data).needsReview()||data.has("queue")||data.has("creation"))&&
+                !"draft".equals(data.optString("creation")))pending.add(key);
+        }
+        if(pending.isEmpty())return;
+        task("Обновляю наборы…",()->{
+            Set<String> done=new HashSet<>();
+            for(String key:pending){
+                if(stop)break;
+                try{
+                    History h=key.equals(name)?history:new History(sets.getJSONObject(key));
+                    Transfer run=transfer(h,key);
+                    run.recover();
+                    if(h==history){done.addAll(run.finished);verified=h.data.has("synced");}
+                }catch(Exception e){plugin.telegram.add("Обновление · "+Transfer.reason(e));}
+            }
+            return ()->{selected.removeIf(f->done.contains(f.id));apply();};
+        });
     }
     void progress(int index,int total){ui(()->status.setText("Обработка "+index+" / "+total));}
     Runnable download(List<Favourites> batch){
@@ -799,54 +807,5 @@ final class Panel {
         Uri file=lastFile;
         return ()->{selected.removeAll(saved);mark();status.setText(report);if(file!=null)ask("Оригиналы",report,null,"Открыть последний",()->
             a.startActivity(new Intent(Intent.ACTION_VIEW,file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));};
-    }
-    Runnable publish(PackExport run,List<Favourites> batch,String emoji,int mode){
-        History h=run.history;
-        int i=0;
-        for(;i<batch.size()&&!stop;i++){
-            int index=i+1;
-            if(run.skipped(index))continue;
-            if(run.full())break;
-            Favourites f=batch.get(i);progress(index,batch.size());
-            byte[] raw;
-            try{raw=gallery.library.original(f,report);}
-            catch(Exception e){run.note(index,"Оригинал · "+Report.reason(e));continue;}
-            try{
-                String hash=Media.hash(raw);
-                if(run.sameSource(index,f.id,hash))continue;
-                boolean video=Media.moving(raw);
-                ui(()->formats.put(f.id,video?"Анимация":"Статика"));
-                byte[] converted;
-                try{converted=video?Motion.convert(raw,report,mode):Media.sticker(raw);}
-                catch(Exception e){
-                    String why=e instanceof Motion.LongClip?"Дольше 3 секунд · пропуск":Report.reason(e);
-                    run.note(index,"Конвертация · "+Media.type(raw)+" · "+why);
-                    report.count("Конвертация · "+Media.type(raw)+" · "+why);
-                    continue;
-                }
-                if(stop)break;
-                run.send(index,f.id,hash,converted,emoji,()->stop);
-            }catch(Exception e){run.fail(index,e);i++;break;}
-        }
-        int rest=0;
-        for(int j=i;j<batch.size();j++)if(!run.skipped(j+1))rest++;
-        if(rest>0)run.note(0,(stop?"Остановлено":run.full()?"Набор заполнен":"Очередь прервана")+" · не обработано "+rest);
-        List<Favourites> done=new ArrayList<>();
-        for(int j=0;j<batch.size();j++)if(run.done(j+1))done.add(batch.get(j));
-        plugin.lastExport=run.diagnostics();
-        String summary=run.summary();
-        boolean more=!stop&&run.full()&&done.size()<batch.size()&&!h.needsReview();
-        return ()->{
-            selected.removeAll(done);mark();status.setText(summary);
-            if(run.creationFailure!=null){
-                String title=h.data.optString("title");
-                if(run.creationFailure.issue==Bot.Issue.OCCUPIED)conflict(run.name,title,emoji,null);
-                else ask("Создание отклонено",summary,null,"К форме",()->editDraft(title,run.name,emoji));
-            }else if(sets.has(run.name)){
-                choose(run.name);
-                if(more)ask("Разбить на части?",summary,null,"Следующий набор",()->nextPack(h,selected));
-                else ask("Telegram",summary,null,"Состав с сервера",()->new ServerView(this).show());
-            }else ask("Telegram",summary,null,null,null);
-        };
     }
 }

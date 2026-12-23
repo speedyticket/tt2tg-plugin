@@ -227,6 +227,26 @@ final class Media {
     }
 
     // Compare full decoded static images, never thumbnails or the first frame of a video.
+    // Persist only a digest. Never use an animation's first frame as evidence.
+    static String pixelHash(byte[] webp)throws Exception{
+        if(webp.length<20||!"webp".equals(type(webp))||moving(webp))return "";
+        Bitmap image=null;
+        try{
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(webp,0,webp.length,opts);
+            int w=opts.outWidth,h=opts.outHeight;
+            if(w<=0||h<=0||w>512||h>512)return "";
+            image=bitmap(webp,512);
+            int[] pixels=new int[w*h];
+            image.getPixels(pixels,0,w,0,0,w,h);
+            java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate(w*h*4);
+            bytes.asIntBuffer().put(pixels);
+            return w+"x"+h+":"+hash(bytes.array());
+        }catch(IOException|RuntimeException e){return "";}
+        finally{if(image!=null)image.recycle();}
+    }
+
     static boolean samePixels(byte[] left,byte[] right){
         if(left.length<20||right.length<20||!"webp".equals(type(left))||!"webp".equals(type(right))||
             moving(left)||moving(right))return false;

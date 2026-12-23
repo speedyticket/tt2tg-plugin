@@ -9,7 +9,7 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
 class Bot {
-    enum Issue { OTHER, MISSING, OCCUPIED, ADDRESS }
+    enum Issue { OTHER, MISSING, OCCUPIED, ADDRESS, MEDIA }
     static final class Problem extends IOException {
         final int code;
         final Issue issue;
@@ -35,16 +35,16 @@ class Bot {
         if(tag.contains("OWNER")||tag.contains("FORBIDDEN")||tag.contains("RIGHTS"))
             return new Problem(400,"У бота нет прав на этот набор");
         if(tag.contains("FULL"))return new Problem(400,"Набор заполнен");
-        if(tag.contains("DIMENSIONS"))return new Problem(400,"Telegram отклонил размеры стикера");
+        if(tag.contains("DIMENSIONS"))return new Problem(400,"Telegram отклонил размеры стикера",Issue.MEDIA);
         if(tag.contains("TOO_BIG")||tag.contains("TOO_LARGE")||tag.contains("VIDEO_BIG"))
-            return new Problem(400,"Превышен размер файла стикера");
-        if(tag.contains("VIDEO")||tag.contains("WEBM"))return new Problem(400,"Telegram отклонил видео WebM");
+            return new Problem(400,"Превышен размер файла стикера",Issue.MEDIA);
+        if(tag.contains("VIDEO")||tag.contains("WEBM"))return new Problem(400,"Telegram отклонил видео WebM",Issue.MEDIA);
         if(tag.contains("FILE")||tag.contains("FORMAT")||tag.contains("PNG")||tag.contains("WEBP")||tag.contains("INPUTSTICKER"))
-            return new Problem(400,"Telegram отклонил файл или формат стикера");
+            return new Problem(400,"Telegram отклонил файл или формат стикера",Issue.MEDIA);
         return new Problem(400,"Telegram отклонил запрос · код 400");
     }
     private final String secret;
-    long blockedUntil;
+    volatile long blockedUntil;
     static final class Log {
         private final ArrayDeque<String> lines=new ArrayDeque<>();
         synchronized void add(String line){
@@ -261,9 +261,16 @@ class Bot {
             "sticker_format",Media.type(data).equals("webm")?"video":"static"),data);
     }
     void publish(long owner,String name,String title,String file,String emoji,boolean video)throws Exception {
-        JSONObject sticker=args("sticker",file,"format",video?"video":"static","emoji_list",new JSONArray().put(emoji));
+        publishBatch(owner,name,title,new JSONArray().put(input(file,video?"video":"static",emoji)));
+    }
+    static JSONObject input(String file,String format,String emoji)throws Exception{
+        return args("sticker",file,"format",format,"emoji_list",new JSONArray().put(emoji));
+    }
+    void publishBatch(long owner,String name,String title,JSONArray items)throws Exception{
+        if(items.length()<1||items.length()>(title==null?1:50))throw new Problem(400,"Неверный размер группы");
         JSONObject fields=args("name",name,"user_id",owner);
-        if(title==null) request("addStickerToSet",fields.put("sticker",sticker),null);
-        else request("createNewStickerSet",fields.put("title",title).put("stickers",new JSONArray().put(sticker)),null);
+        Object result=title==null?request("addStickerToSet",fields.put("sticker",items.getJSONObject(0)),null):
+            request("createNewStickerSet",fields.put("title",title).put("stickers",items),null);
+        if(!Boolean.TRUE.equals(result))throw new Problem(0,"Нет подтверждения Telegram");
     }
 }

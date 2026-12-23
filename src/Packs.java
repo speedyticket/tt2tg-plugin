@@ -10,16 +10,36 @@ final class Packs {
         return key.toLowerCase(Locale.ROOT).endsWith(suffix.toLowerCase(Locale.ROOT))?key:key+suffix;
     }
 
+    static final class Address {
+        final String prefix,suffix,name,url;
+        Address(String prefix,String bot){
+            this.prefix=prefix;suffix="_by_"+bot;
+            name=prefix+suffix;url="https://t.me/addstickers/"+name;
+        }
+        void verify(String bot,String displayed)throws Bot.Problem{
+            if(prefix.isEmpty()||bot.isEmpty()||!suffix.equals("_by_"+bot)||!Bot.validName(name,bot)
+                ||prefix.toLowerCase(Locale.ROOT).endsWith(suffix.toLowerCase(Locale.ROOT)))
+                throw new Bot.Problem(400,"Введите только начало адреса с латинской буквы. Затем можно цифры и одиночные подчёркивания. Максимум "+(64-suffix.length())+" символов");
+            if(!url.equals(displayed))throw new Bot.Problem(400,"Ссылка изменилась. Проверьте адрес");
+        }
+    }
+
+    static List<String> suggestions(String prefix,String bot){
+        List<String> result=new ArrayList<>();
+        String base=prefix.replaceFirst("[0-9]+$","").replaceFirst("_$","");
+        for(int i=2;i<=5&&result.size()<3;i++){
+            int max=64-("_by_"+bot).length()-1;
+            if(max<=0)break;
+            String alt=base.substring(0,Math.min(base.length(),max)).replaceFirst("_$","")+i;
+            if(!prefix.equals(alt)&&Bot.validName(alt+"_by_"+bot,bot))result.add(alt);
+        }
+        return result;
+    }
+
     static String alternative(String previous,String bot){
         String suffix="_by_"+bot;
         String base=Bot.validName(previous,bot)?previous.substring(0,previous.length()-suffix.length()):"tt";
-        base=base.replaceFirst("_[a-fA-F0-9]{8}$","");
-        base=base.substring(0,Math.min(base.length(),64-suffix.length()-9)).replaceFirst("_$","");
-        String candidate;
-        do{
-            candidate=base+"_"+UUID.randomUUID().toString().substring(0,8)+suffix;
-        }while(previous.equalsIgnoreCase(candidate));
-        return candidate;
+        return suggestions(base,bot).get(0)+suffix;
     }
 
     // Absence from getStickerSet is not a reservation. Only creation settles availability.

@@ -6,13 +6,13 @@
 
 TT2TG is a user plugin for **TikTok MC 1.0.6 Beta, TikTok 47.9.3, Plugin API 3** on Android 10+. It reads the loaded favourites, saves originals to Downloads and can publish selected stickers to sets owned by your Telegram account. It runs on your phone. The interface is currently in Russian.
 
-**0.3.5** allows screenshots of server previews and adds a guide for refreshing a stale pack in Telegram. Install over 0.3.4 and restart TikTok. Open **Наборы → your pack → Состав с сервера → В Telegram старый состав?**.
+**0.4.0** remembers the active pack. Select stickers and tap **Добавить**. To change the link, open **Мои наборы → pack menu → Создать копию**. Install over 0.3.5 and restart TikTok without clearing data.
 
 ## How it works
 
 The host loads a single DEX through its plugin manager. The compile-time stubs in `api/` are excluded from the package. The separate 2.49 APK is independent. There is no official favourites callback in API 3.
 
-The adapter follows `BasicFavouriteStickerPageCell.U5` in the target APK. It reads `getFavouriteStickersFlow()` via `X.085z.LLLLZI()`, unwraps the current value and preserves first-seen order. It uses `StickerBase.id` or a digest of a stable image URI. It reads originals from `currentImage()` with a base image fallback. Thumbnails are display-only. Open and scroll favourites first. TT2TG never forces pagination or sends stickers to a chat.
+The adapter follows `BasicFavouriteStickerPageCell.U5` in the target APK. It reads `getFavouriteStickersFlow()` via `X.085z.LLLLZI()`, unwraps the current value and preserves first-seen order. It uses `StickerBase.id` or a digest of a stable image URI. It reads originals from `currentImage()` with a base image fallback. Thumbnails are display-only. Open and scroll favourites first. TT2TG never forces pagination or sends stickers to a chat. Version 47.9.3 contains internal `refreshFavouriteStickers` and `loadMoreFavouriteStickers` methods. They depend on repository state, panel parameters and a Kotlin continuation. API 3 provides no public pagination contract or completion signal. The plugin reads the current snapshot until safe pagination can be verified on a device.
 
 The plugin keeps up to 12 MiB of decoded thumbnails in memory. A private 96 MiB disk cache holds thumbnails and recently used originals. Entries are scoped by a hash of the current account and identified by sticker ID and media revision. If account lookup fails, entries have a unique scope for that window. Files use atomic replacement and checksums. Old entries are removed after 14 days of inactivity on indexing or lookup. A shared fetch serves concurrent requests for the same original.
 
@@ -24,9 +24,21 @@ An exact URL lookup in TikTok's encoded Fresco cache precedes a network request.
 
 **Check connection** probes the public HTTPS endpoint, then calls getMe, getWebhookInfo and a non-acknowledging getUpdates request on a dedicated bot. Ordinary calls use JSON. Only file uploads use multipart. The report lists stages, durations, exception classes, HTTP statuses and Telegram codes. Keep your token private. TT2TG uses the username returned by getMe without checking the ending.
 
-Bot-managed set names must end in `_by_<bot_username>` under the [Bot API](https://core.telegram.org/bots/api#createnewstickerset). The [Android import intent](https://github.com/DrKLO/TelegramStickersImport) creates a new set every time. For a manually chosen short name, use Telegram's own sticker tools. A set created outside the bot cannot be maintained by TT2TG through that bot.
+Enter only the prefix. [createNewStickerSet](https://core.telegram.org/bots/api#createnewstickerset) requires `_by_<bot_username>`. TT2TG compares the name against the link preview before creating the set. It never adds random characters. Copies reuse Telegram [InputSticker](https://core.telegram.org/bots/api#inputsticker) file IDs, order, formats and the [optional emoji](https://core.telegram.org/bots/api#sticker) or the configured default. Telegram does not expose a complete emoji or keyword list here.
 
-[addStickerToSet](https://core.telegram.org/bots/api#addstickertoset) can succeed for a duplicate without changing the set. TT2TG checks the short name and contents via [getStickerSet](https://core.telegram.org/bots/api#getstickerset). TT2TG checks for growth and a matching identifier or file. If identifiers differ, it uses [getFile](https://core.telegram.org/bots/api#getfile) to verify SHA-256 and, when needed, compare both Telegram copies and the full decoded pixels of static WebP images. After an accepted addition and two reads showing the same new entry, the queue can continue while holding the unmatched item for review. Deferred items stay out of confirmed counts and repeated sends. A count increase alone never proves a match.
+TT2TG uploads in selection order and creates the first 1–50 eligible stickers together. It appends the rest individually. [addStickerToSet](https://core.telegram.org/bots/api#addstickertoset) can succeed without adding a duplicate. TT2TG reads [membership](https://core.telegram.org/bots/api#getstickerset) before appending, after each group of ten and after the final partial group. A regular pack holds 120.
+
+| Scenario | 0.3.5 | 0.4.0 | Saved |
+| --- | ---: | ---: | ---: |
+| Create 42 | 167 | 44 | 123 |
+| Create 51 | 203 | 55 | 148 |
+| Append 42 | 169 | 90 | 79 |
+
+Measured in `checks/BatchCheck.java` with a simulated API and unchanged IDs. Counts include uploads, writes and membership reads. Address lookup adds one request to both create paths. Retries and verification downloads vary with Telegram responses.
+
+[uploadStickerFile](https://core.telegram.org/bots/api#uploadstickerfile) returns a File while membership returns Sticker objects. The API does not guarantee identity across publication. Device reports showed both identical and different bytes under changed IDs. The server-side cause is unknown. TT2TG checks `file_unique_id`, then uses [getFile](https://core.telegram.org/bots/api#getfile) when needed to compare SHA-256 of the sent file, both Telegram documents and full static WebP pixel data with dimensions. A single animation frame, position or count increase cannot prove a match.
+
+The queue saves order, animation mode, emoji, file references and state before each mutation. An ambiguous response triggers reads without replaying the write. Older pending and review items go through the same checks after export, on open, refresh and supported Android reconnect notifications. Temporary read failures get one delayed retry. Rate limits respect Telegram’s retry interval. Users resume remaining writes explicitly. Copies inherit local mappings only for verified members.
 
 Checking a link does not reserve the address. Telegram can reject a short name during creation even if getStickerSet finds no set. Keep the display title and choose a different link. Removing one record from TT2TG works locally. To delete a set in Telegram, the plugin shows current pack details and calls [deleteStickerSet](https://core.telegram.org/bots/api#deletestickerset) once after separate confirmation. Only the bot that created the set can delete it.
 
@@ -35,7 +47,7 @@ Checking a link does not reserve the address. Telegram can reject a short name d
 - [MargyT](https://git.narez.xyz/narezany/MargyT) and its [Stickers.java](https://git.narez.xyz/narezany/MargyT/src/branch/main/inject/java/cat/narezany/margyt/Stickers.java) describe mod-side interception of MessageListStickerClickAbility and StickerTemplate. [tiktokmi](https://github.com/fuckramochka/tiktokmi/tree/67ccb08/inject/java/mi/tiktokmi) also looks for URLs inside the template. URL length is insufficient evidence of an original.
 - [TiktokSF](https://github.com/samrat1games/TiktokSF/blob/9aa219d/inject/java/cat/narezany/margyt/FavouriteStickers.java) shows a repository approach for 47.2.41. Its getter and state class differ. The adapter here uses the supplied binary's signatures. No upstream source is bundled.
 - Current [MargyT plugin docs](https://git.narez.xyz/narezany/MargyT/src/branch/main/docs/plugins.md) and [cloud_badges](https://github.com/skb8/cloud_badges/tree/1ee3690) target different API generations. The latter asks for API 5 and extends MargyPlugin.
-- [Telegram Bot API](https://core.telegram.org/bots/api#stickers) supplies ownership and incremental adds. TT2TG creates a regular set with one sticker, then appends individually, checking membership after writes. A set holds up to 120. [Telegram's import intent](https://core.telegram.org/import-stickers) relies on the Telegram client and does not provide equivalent bot-managed sync. See [format requirements](https://core.telegram.org/stickers) and [Android codec availability](https://developer.android.com/media/platform/supported-formats).
+- [Telegram Bot API](https://core.telegram.org/bots/api#stickers) supplies ownership and incremental adds. A set holds up to 120. [Telegram's import intent](https://core.telegram.org/import-stickers) relies on the Telegram client and does not provide equivalent bot-managed sync. See [format requirements](https://core.telegram.org/stickers) and [Android codec availability](https://developer.android.com/media/platform/supported-formats).
 
 ## Build and verification
 
@@ -51,11 +63,11 @@ The first command runs offline tests after dependency setup. The optional second
 
 | Evidence | Status |
 | --- | --- |
-| Device | 0.3.0 connected to Telegram, created a pack, cached media and played animated previews. Later additions did not appear in the Telegram client. |
+| Device | Favourites, animations, creation and additions worked in previous builds. [Telegram can show stale results for up to an hour](https://bugs.telegram.org/c/39647). |
 | Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, simulated Telegram writes, delayed reads, concurrent edits, duplicates, interruption recovery and animation preferences. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
-| Pending on Android | 0.3.5 screenshots, pack previews and file comparison, deletion, additions, legacy history checks, animation preferences after restart, MediaStore and Android VP9 output. |
+| Pending on Android | Upgrading from 0.3.5, form layout, mixed-format copy, process restart and delayed client refresh. |
 | Limits | Only loaded pages. Format filters may need to download originals. No automatic destructive sync. |
 
 Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–60000 ms are skipped for publication. Clips longer than three seconds are skipped by default. Choose trimming or speeding up explicitly. Original download is independent.
 
-Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages. After process loss, reopen the collection and choose new items again. Recovery relies on Telegram data and locally saved mappings. An uncertain addition can require manual reconciliation. Keep a dedicated bot and avoid concurrent edits.
+Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages.

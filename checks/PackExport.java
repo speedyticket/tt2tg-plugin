@@ -1,5 +1,7 @@
 package dev.tt2tg;
 
+// Frozen 0.3.5 exporter for regression tests and request-count comparisons only.
+
 import java.util.*;
 import org.json.*;
 

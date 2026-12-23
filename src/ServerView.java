@@ -16,7 +16,10 @@ final class ServerView {
     private static final int PAGE=9;
 
     ServerView(Panel p){
-        this.p=p;set=p.name;h=p.history;
+        this(p,p.name);
+    }
+    ServerView(Panel p,String key){
+        this.p=p;set=key;h=key.equals(p.name)?p.history:new History(p.sets.optJSONObject(key));
     }
     private JSONObject refresh(Bot bot)throws Exception{
         if(h==null||p.history!=h||!p.name.equals(set))throw new Bot.Problem(0,"Выберите набор заново");
@@ -30,20 +33,22 @@ final class ServerView {
         return Dark.menu(p.a).setTitle(title).setView(scroll).setNegativeButton("Закрыть",null).create();
     }
     void show(){
-        p.task("Запрашиваю состав Telegram…",()->{
+        p.task("Открываю набор…",()->{
             Bot bot=p.bot();
-            JSONArray rows=refresh(bot).getJSONArray("stickers");
-            JSONObject previous=h.data.optJSONObject("pending");
-            if(previous!=null){
-                h.reconcile(bot);
-                p.save();p.plugin.telegram.add("Сверка · "+h.verification);
-            }
+            JSONObject pack=bot.get(set);
+            JSONArray rows=pack.getJSONArray("stickers");
+            Transfer run=p.transfer(h,set);
+            run.accept(pack);
+            run.verify();
             int video=0;
             for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).optBoolean("is_video"))video++;
-            p.plugin.telegram.add("Состав с сервера · "+rows.length()+" · видео "+video);
+            p.plugin.telegram.add("Набор · "+rows.length()+" · видео "+video);
             return ()->{
-                if(previous!=null&&!h.data.has("pending"))p.selected.removeIf(f->f.id.equals(previous.optString("id")));
-                p.verified=true;p.apply();page(bot,rows,Math.max(0,(rows.length()-1)/PAGE*PAGE));
+                if(p.history==h){
+                    p.selected.removeIf(f->run.finished.contains(f.id));
+                    p.verified=true;p.apply();
+                }
+                page(bot,rows,0);
             };
         });
     }
@@ -67,9 +72,7 @@ final class ServerView {
         AlertDialog d=dialog(body,"Состав с сервера · "+rows.length());
         AtomicBoolean open=new AtomicBoolean(true);
         d.setOnDismissListener(x->open.set(false));
-        p.label(body,p.details(h.data,set),14);
-        if(!h.verification.isEmpty())p.label(body,h.verification,13);
-        p.label(body,"Кадры из Telegram Bot API. Нажмите для увеличения.",13).setTextColor(Dark.MUTED);
+        p.label(body,"Нажмите на стикер для увеличения.",13).setTextColor(Dark.MUTED);
         List<Runnable> jobs=new ArrayList<>();
         int end=Math.min(start+PAGE,rows.length());
         for(int i=start;i<end;i+=3){
@@ -96,7 +99,7 @@ final class ServerView {
                             });
                         });
                     }catch(Exception e){
-                        p.plugin.telegram.add("Превью набора · №"+(index+1)+" · "+PackExport.reason(e));
+                        p.plugin.telegram.add("Превью набора · №"+(index+1)+" · "+Transfer.reason(e));
                         p.ui(()->{if(open.get())text.setText(caption+" · ошибка");});
                     }
                 });
@@ -107,8 +110,7 @@ final class ServerView {
         if(end<rows.length())p.button(nav,"Далее",()->{d.dismiss();page(bot,rows,end);});
         p.button(body,"Открыть в Telegram",()->p.link(set,false));
         p.button(body,"Скопировать ссылку",()->p.link(set,true));
-        if(h.needsReview())p.button(body,"Сверить вручную",()->{d.dismiss();review();});
-        p.button(body,"Обновить с сервера",()->{d.dismiss();show();});
+        p.button(body,"Обновить",()->{d.dismiss();show();});
         p.button(body,"В Telegram старый состав?",this::refreshHelp);
         d.show();
         p.worker.execute(()->{for(Runnable job:jobs)if(open.get()&&!p.closed)job.run();else break;});
@@ -176,7 +178,7 @@ final class ServerView {
     private Bitmap tile(Bot bot,String file,String unique){
         if(file.isEmpty())return null;
         try{return Media.tile(bot.stickerBytes(file,unique));}
-        catch(Exception e){p.plugin.telegram.add("Сверка · "+PackExport.reason(e));return null;}
+        catch(Exception e){p.plugin.telegram.add("Сверка · "+Transfer.reason(e));return null;}
     }
     private void resolve(JSONObject op,String unique,boolean matched){
         p.task("Сохраняю сверку…",()->{

@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.5 over 0.3.4 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.4.0 over 0.3.5 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -31,29 +31,26 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 
 ## Publishing and adding stickers
 
-- Select stickers and tap the **pack icon with a plus → Новый набор**. Enter a display title and emoji. Keep the suggested link or type a prefix. TT2TG adds `_by_botusername` automatically. **Проверить** looks up the link before uploading. **Опубликовать** confirms creation using the displayed link.
-- If the set exists, connect it or tap **Другой адрес**. If Telegram rejects the address during creation, tap **Другой адрес → Проверить**. Your title, emoji and selection stay in the form. Confirm publication again. Clearing history or the cache cannot free an address.
-- Open **Settings → Дольше 3 с** to skip (default), trim or speed up long clips. Changing this option in either export dialog immediately updates the same saved preference, even if you close the dialog.
-- For an existing set, open the pack list, choose your pack and tap **Выбрать новые**. Review, tap **В Telegram** and confirm. TT2TG remembers the last pack and appends stickers. Creating another pack when full needs a separate confirmation.
-- Use **Наборы → your pack → Обновить** to fetch the current set. Check the short name, count out of 120 and last sync time. Use **Открыть в Telegram** to open the pack. Confirmed additions can take time to appear in the client.
-- **Сверить историю 0.3.0** is available for loaded favourites with legacy records. They stay out of automatic selection and the in-pack filter until verified. After confirmation, TT2TG replaces the selection and uploads files for comparison without publishing. Review any remaining selection. Different conversion settings can produce different files. Deselect unwanted items before exporting.
-- **Стоп** stops after the current operation. Confirmed items and duplicates are deselected. Use **Обновить** to reconcile uncertain results without sending another publication request. Check the pack manually before clearing any unresolved operation. **Settings → Диагностика → Скопировать** copies export counts, control reads and skip reasons by selection number. The report stays in memory until the next operation or process exit.
-- Items removed by hand are excluded from automatic selection using local history. Explicitly selecting one triggers a warning. A history reset or link import cannot recover all mappings. Check the set manually.
-- Format filters inspect unknown originals automatically, which uses bandwidth. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
-- **Settings → Отключить и удалить данные** removes local preferences and history. Downloads and Telegram sets remain. Install updates over the existing plugin with the same ID, `speedyticket.tt2tg`, and check settings after restarting.
+1. Select stickers in publication order and tap **Создать набор**. If a pack is already active, use the selector below the heading and choose **Создать набор**.
+2. Enter the title, address prefix and emoji. For ExampleBot, entering `memes` previews `https://t.me/addstickers/memes_by_ExampleBot`. Telegram requires the grey suffix. If the link is taken, tap a suggestion or type another prefix and approve the new preview.
+3. For additions, check the active title, open **Новые**, select stickers and tap **Добавить**. TT2TG remembers the pack, emoji and long animation policy. Change the latter two in settings. Each pack holds up to 120 stickers. You can create another pack for the rest.
+4. After stopping, open the selector and tap **Продолжить** on the pack. If files still need uploading, open favourites in the same TikTok account and refresh the list. Observe any wait time shown by Telegram.
 
-## If the Telegram client shows an old pack
+## Changing a link
 
-1. Keep your local history. Open **Наборы → your pack → Состав с сервера** and check the short name and count. TT2TG reads the list and previews directly from Telegram. The last page opens first. Videos appear as still frames.
-2. If the client shows fewer stickers, copy the link from that screen and open it in a different Telegram client. If only the Android client is out of date, open Telegram’s sticker settings, tap ⋮ beside the set and choose **Archive** or **Hide**. Wait for the Undo button to disappear. Return to TT2TG, tap **Открыть в Telegram** and add the pack again. Skip this step if archiving is unavailable. Never choose **Delete for everyone** to refresh a set.
-3. Tap **Сверить вручную** to compare unresolved uploads with the indicated pack positions. Tap **Это один и тот же стикер** only for a clear match. Check video playback in Telegram as well. **Пропустить без подтверждения** excludes the item from automatic selection. Select it again from **Все** if needed.
-4. After restarting, select the remaining stickers and check the destination before publishing. Confirmed and deferred items are excluded from repeated sends. An uncertain write without a match or a missing count increase pauses the queue for review.
+Open **Мои наборы → three-dot menu → Создать копию**. Enter a new prefix and check the preview. TT2TG uses current Telegram membership, so there is no need to reselect stickers. The source and its link remain intact. Check the active pack after creation. People using the old link will need the new one.
 
-Screenshots are enabled for server previews and enlarged stickers. Hide the title and short name before sharing if you want to keep the link private. Capture protection remains enabled for manual comparisons and token entry.
+## When verification takes longer
+
+Avoid resending the same files. Reopening TT2TG or refreshing the pack checks membership again. Open **Стикеры** on the card to browse the pack. If automatic matching remains impossible, open **pack menu → Сверить вручную**. Confirm only known matches. One frame cannot prove identical animations. **Пропустить без подтверждения** excludes an item from automatic selection. Older history has a separate recovery tool in the menu.
+
+## If Telegram displays a stale pack
+
+[Telegram explains](https://bugs.telegram.org/c/39647) that changes can take up to an hour. The [Android app](https://github.com/TelegramMessenger/Telegram-Android/blob/master/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java) tracks cache age. The Bot API has no documented way to refresh an installed pack on demand. Check the exact link in another client if necessary. Keep the pack intact. Optional archive instructions are under **Стикеры → В Telegram старый состав?**.
 
 ## Removing one pack
 
-Open **Наборы → your pack**. If you have cleared your history, use **Подключить по ссылке** for an existing set created by this bot.
+Open **Мои наборы → pack menu**. If you have cleared your history, use **Подключить по ссылке** for an existing set created by this bot.
 
 - **Убрать из TT2TG** removes only this local record and its history. If the set has already been deleted in Telegram, **Обновить** offers the same option.
 - **Удалить из Telegram** fetches the current title, short name and sticker count. Check the address. **Удалить для всех** permanently deletes the set for everyone. Its link may remain unavailable.

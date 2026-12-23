@@ -9,7 +9,7 @@ import android.widget.*;
 
 final class Dark {
     static final int BLACK=0xff000000,GRAY=0xff1c1c1e,WHITE=0xffffffff,MUTED=0xffaaaaaf,PINK=0xfffe2c55;
-    static final int REFRESH=0,SETTINGS=1,CLOSE=2,SAVE=3,PACK=4,ERROR=5;
+    static final int REFRESH=0,SETTINGS=1,CLOSE=2,SAVE=3,PACK=4,ERROR=5,MORE=6,DOWN=7;
 
     static GradientDrawable shape(int color,float radius){
         GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(radius);return d;
@@ -69,6 +69,10 @@ final class Dark {
                 case PACK:
                     c.drawRoundRect(-9,-7,9,9,4,4,pen);c.drawLine(-5,-10,5,-10,pen);
                     c.drawLine(-3,1,3,1,pen);c.drawLine(0,-2,0,4,pen);break;
+                case DOWN:
+                    c.drawLines(new float[]{-5,-2,0,3,0,3,5,-2},pen);break;
+                case MORE:
+                    pen.setStrokeWidth(3.5f);c.drawPoints(new float[]{-6,0,0,0,6,0},pen);break;
                 case ERROR:
                     c.drawCircle(0,0,10,pen);c.drawLine(0,-5,0,1,pen);c.drawPoint(0,5,pen);break;
             }

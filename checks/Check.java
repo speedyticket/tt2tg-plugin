@@ -40,6 +40,7 @@ public class Check {
         NetworkCheck.run();
         BotCheck.run();
         ExportCheck.run();
+        BatchCheck.run();
         PackCheck.run();
         CacheCheck.run();
         List<Item> input=new ArrayList<>();

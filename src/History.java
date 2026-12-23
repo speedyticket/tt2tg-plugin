@@ -31,6 +31,17 @@ final class History {
             if(prior!=null&&!prior.equals(unique))throw new Bot.Problem(0,"Противоречивые идентификаторы Telegram");
         }
         data.put("title",pack.getString("title")).put("count",stickers.length()).put("synced",System.currentTimeMillis());
+        JSONObject cover=pack.optJSONObject("thumbnail");
+        if(stickers.length()>0){
+            JSONObject first=stickers.getJSONObject(0);
+            if(cover==null||first.optBoolean("is_video")||first.optBoolean("is_animated")){
+                JSONObject thumb=first.optJSONObject("thumbnail");
+                if(thumb!=null)cover=thumb;
+                else if(!first.optBoolean("is_video")&&!first.optBoolean("is_animated"))cover=first;
+            }
+        }
+        data.remove("cover");
+        if(cover!=null)data.put("cover",Bot.args("file_id",cover.optString("file_id"),"file_unique_id",cover.optString("file_unique_id")));
         count=stickers.length();
         files.clear();files.putAll(snapshot);
         live.clear();live.addAll(files.values());
@@ -73,11 +84,17 @@ final class History {
         boolean blocked;
         String reason="";
     }
-    private Set<String> candidates(JSONObject p)throws Exception{
+    JSONArray snapshot(){
+        JSONArray result=new JSONArray();
+        for(String key:live)result.put(key);
+        return result;
+    }
+    boolean present(String unique){return live.contains(unique);}
+    Set<String> candidates(JSONObject p)throws Exception{
         int prior=p.optInt("before",-1);
         JSONArray previous=p.optJSONArray("previous");
         Set<String> result=new LinkedHashSet<>();
-        if(prior<0||count<=prior||(previous==null&&prior!=0))return result;
+        if(prior<0||(previous==null&&prior!=0))return result;
         result.addAll(live);
         if(previous!=null)for(int i=0;i<previous.length();i++)result.remove(previous.getString(i));
         return result;
@@ -86,6 +103,7 @@ final class History {
         if(op==null)return null;
         if(op.has("candidate"))return live.contains(op.optString("candidate"))?op.getString("candidate"):null;
         Set<String> added=candidates(op);
+        if(op.has("hint")&&added.contains(op.optString("hint")))return op.getString("hint");
         if(count!=op.optInt("before",-1)+1||live.size()!=count||added.size()!=1)return null;
         return added.iterator().next();
     }
@@ -169,13 +187,23 @@ final class History {
         data.remove("pending");
         return true;
     }
+    void confirm(JSONObject op,String remote)throws Exception{
+        String id=identifier(op,"id");
+        record(id,identifier(op,"hash"),remote);
+        JSONArray links=op.optJSONArray("links");
+        if(links!=null)for(int i=0;i<links.length();i++){
+            String key=links.getString(i);
+            if(key.startsWith("verifiedId:")||key.startsWith("verifiedSha:"))data.put(key,remote);
+        }
+        data.remove("review:"+id);
+    }
     void resolve(JSONObject op,String remote,boolean matched)throws Exception{
         String id=identifier(op,"id");
         boolean pending=data.optJSONObject("pending")==op;
         if(!pending&&review(id)!=op)throw new Bot.Problem(0,"Обновите список проверок");
         if(matched){
             if(remote==null||!remote.equals(candidate(op)))throw new Bot.Problem(0,"Состав изменился. Откройте сверку снова");
-            record(id,identifier(op,"hash"),remote);
+            confirm(op,remote);
         }else data.put("skip:"+id,true);
         data.remove(pending?"pending":"review:"+id);
     }
