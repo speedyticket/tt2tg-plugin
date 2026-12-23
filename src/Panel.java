@@ -35,7 +35,7 @@ final class Panel {
     String nextTitle="";
     volatile boolean closed,stop,busy;
     JSONObject sets=new JSONObject();
-    String scope;
+    String scope,savedSets;
     long owner;
     History history;
     boolean verified;
@@ -239,7 +239,7 @@ final class Panel {
         shown.clear();
         for(Favourites f:all){
             boolean known=history!=null && history.known(f.id);
-            if(filter.equals("Все") || (filter.equals("Новые")&&!known) ||
+            if(filter.equals("Все") || (filter.equals("Новые")&&!known&&(history==null||!history.legacy(f.id))) ||
                 (filter.equals("В наборе")&&known&&!history.removed(f.id)) ||
                 filter.equals(formats.get(f.id)))shown.add(f);
         }
@@ -307,7 +307,8 @@ final class Panel {
         String oldFilter=filter;
         owner=prefs.getLong("owner",0);
         scope="sets."+prefs.getLong("bot",0)+"."+owner;
-        try{sets=new JSONObject(prefs.getString(scope,"{}"));}catch(Exception e){sets=new JSONObject();}
+        savedSets=prefs.getString(scope,"{}");
+        try{sets=new JSONObject(savedSets);}catch(Exception e){sets=new JSONObject();}
         name=prefs.getString(scope+".last","");
         if(!sets.has(name)) name="";
         choose(name);
@@ -323,7 +324,13 @@ final class Panel {
         filter="Все";apply();
     }
     void save()throws Exception{
-        if(!prefs.edit().putString(scope,sets.toString()).commit())throw new Bot.Problem(0,"Не удалось сохранить историю. Проверьте память");
+        synchronized(plugin){
+            if(closed||!savedSets.equals(prefs.getString(scope,"{}")))
+                throw new Bot.Problem(0,"История изменилась. Откройте плагин заново");
+            String next=sets.toString();
+            if(!prefs.edit().putString(scope,next).commit())throw new Bot.Problem(0,"Не удалось сохранить историю. Проверьте память");
+            savedSets=next;
+        }
     }
     Bot bot()throws Exception {
         if(plugin.bot==null){
@@ -336,11 +343,21 @@ final class Panel {
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
         catch(Exception e){status.setText("Нет приложения для открытия ссылки");}
     }
+    void clipMenu(Button button){
+        Dark.menu(a).setTitle("Анимации длиннее 3 секунд")
+            .setSingleChoiceItems(ClipPolicy.OPTIONS,ClipPolicy.read(prefs),(d,i)->{
+                ClipPolicy.select(prefs,i);
+                if(button!=null)button.setText(clipLabel());
+                else status.setText(clipLabel());
+                d.dismiss();
+            }).show();
+    }
+    String clipLabel(){return "Дольше 3 с · "+ClipPolicy.OPTIONS[ClipPolicy.read(prefs)];}
     void settings(){
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
-            "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл")};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.0":prefs.getString("profile","")+
+            "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.1":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -364,6 +381,7 @@ final class Panel {
                             return ()->status.setText("Соединение установлено · @"+me.optString("username"));
                         });
                         break;
+                    case 9:clipMenu(null);break;
                     case 8:
                         gallery.autoplay=!gallery.autoplay;
                         prefs.edit().putBoolean("autoplay",gallery.autoplay).apply();
@@ -373,7 +391,7 @@ final class Panel {
                         ask(items[i],"Наборы в Telegram сохранятся. Локальные соответствия будут потеряны.",null,"Удалить",()->{
                             if(i==5){prefs.edit().remove(scope).apply();session();}
                             else {
-                                plugin.bot=null;plugin.telegram.clear();prefs.edit().clear().apply();session();
+                                plugin.bot=null;plugin.telegram.clear();plugin.lastExport="";prefs.edit().clear().apply();session();
                                 task("Удаляю ключ…",()->{Vault.clear();return ()->status.setText("Telegram отключён");});
                             }
                         });
@@ -387,7 +405,7 @@ final class Panel {
                 for(android.media.MediaCodecInfo info:new android.media.MediaCodecList(0).getCodecInfos())
                     if(info.isEncoder())for(String t:info.getSupportedTypes())if("video/x-vnd.on2.vp9".equals(t))enc++;
             }catch(RuntimeException e){enc=-1;}
-            String text=plugin.telegram.summary()+"\n\n"+report.summary(all.size())+report.stats(gallery.library.files.used())+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
+            String text=plugin.lastExport+"\n"+plugin.telegram.summary()+"\n\n"+report.summary(all.size())+report.stats(gallery.library.files.used())+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
             return ()->{
                 LinearLayout p=column();
                 label(p,text,14).setTextIsSelectable(true);
@@ -445,6 +463,50 @@ final class Panel {
             });
         });
     }
+    String existing(String key){
+        for(Iterator<String> it=sets.keys();it.hasNext();){
+            String candidate=it.next();
+            if(candidate.equalsIgnoreCase(key))return candidate;
+        }
+        return key;
+    }
+    String details(JSONObject data,String key){
+        long time=data.optLong("synced");
+        String when=time==0?"ещё не обновлялся":java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(new Date(time));
+        return data.optString("title",key)+"\n"+key+"\n"+data.optString("count","—")+" / "+History.LIMIT+
+            "\nОбновление · "+when+(data.has("pending")?"\nЕсть неподтверждённое добавление":"");
+    }
+    void packMenu(){
+        LinearLayout p=column();
+        label(p,details(history.data,name),16);
+        ScrollView scroll=new ScrollView(a);scroll.addView(p);
+        AlertDialog d=Dark.menu(a).setView(scroll).setNegativeButton("Закрыть",null).create();
+        button(p,"Обновить",()->{d.dismiss();sync(false,true);});
+        button(p,"Открыть в Telegram",()->link(name,false));
+        button(p,"Выбрать новые",()->{d.dismiss();sync(true);});
+        button(p,"Скопировать ссылку",()->link(name,true));
+        for(Favourites f:all)if(history.legacy(f.id)){
+            button(p,"Сверить историю 0.3.0",()->{
+                d.dismiss();
+                List<Favourites> old=new ArrayList<>();
+                for(Favourites item:all)if(history.legacy(item.id))old.add(item);
+                ask("Сверить историю",name+"\nФайлов из старой истории · "+old.size()+
+                    ". TT2TG загрузит их в Telegram для сравнения без добавления в набор. Текущее выделение заменится. "+clipLabel(),
+                    null,"Сверить",()->{
+                        selected.clear();selected.addAll(old);filter="Все";apply();
+                        int mode=ClipPolicy.read(prefs);
+                        task("Сверяю историю…",()->{
+                            PackExport run=operation(bot(),history,name,null,old.size(),true);
+                            if(!prepare(run))return pending(history,name);
+                            return publish(run,old,"",mode);
+                        });
+                    });
+            });
+            break;
+        }
+        d.show();
+    }
     void packs(){
         if(owner==0){connect();return;}
         List<String> options=new ArrayList<>(Arrays.asList("Новый набор","Подключить по ссылке"));
@@ -457,21 +519,18 @@ final class Panel {
             else if(i==1){
                 LinearLayout p=column();EditText link=input(p,"","https://t.me/addstickers/…");
                 ask("Набор этого бота","Соответствия исходникам могут быть потеряны. Проверьте набор вручную.",p,"Проверить",()->{
-                    String key=link.getText().toString().trim().replace("https://t.me/addstickers/","");
+                    String key=existing(link.getText().toString().trim().replace("https://t.me/addstickers/",""));
                     if(!Bot.validName(key,prefs.getString("username",""))){status.setText("Проверьте ссылку и владельца бота");return;}
                     task("Проверяю набор…",()->{
                         JSONObject data=sets.optJSONObject(key);
                         History h=new History(data==null?new JSONObject():data);
-                        h.sync(bot().get(key));sets.put(key,h.data);save();
-                        return ()->{choose(key);history=h;verified=true;};
+                        h.sync(key,bot().get(key));h.reconcile();sets.put(key,h.data);save();
+                        return ()->{choose(key);history=h;verified=true;packMenu();};
                     });
                 });
             } else {
                 choose(ids.get(i-2));
-                Dark.menu(a).setTitle(history.data.optString("title",name)).setItems(
-                    new String[]{"Выбрать новые","Обновить состав","Открыть","Скопировать ссылку"},(x,j)->{
-                        if(j<2)sync(j==0);else link(name,j==3);
-                    }).show();
+                packMenu();
             }
         })).show();
     }
@@ -480,15 +539,22 @@ final class Panel {
         if(copy)((ClipboardManager)a.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("TT2TG",url));
         else open(url);
     }
-    void sync(boolean select){
+    void sync(boolean select){sync(select,false);}
+    void sync(boolean select,boolean showPack){
         if(name.isEmpty()){status.setText("Выберите существующий набор");return;}
         task("Сверяю состав…",()->{
-            history.sync(bot().get(name));boolean certain=history.reconcile();save();
+            history.sync(name,bot().get(name));boolean certain=history.reconcile();save();
+            plugin.telegram.add("getStickerSet · "+history.count+" из "+History.LIMIT+
+                (certain?"":" · операция не подтверждена"));
             return ()->{
                 verified=true;
-                if(select){selected.clear();for(Favourites f:all)if(!history.known(f.id))selected.add(f);}
+                if(select&&certain){
+                    selected.clear();filter="Все";
+                    for(Favourites f:all)if(!history.known(f.id)&&!history.legacy(f.id))selected.add(f);
+                }
                 apply();
-                status.setText(certain?"В наборе "+history.live.size()+" из 120 · удалённые исключены":"Осталась неподтверждённая операция. Сверьте набор");
+                status.setText(certain?"В наборе "+history.count+" из "+History.LIMIT:"Осталась неподтверждённая операция. Сверьте набор");
+                if(showPack)packMenu();
             };
         });
     }
@@ -511,6 +577,24 @@ final class Panel {
             }catch(Exception e){return ()->ask("Тест WebM",report.conversion,null,null,null);}
         });
     }
+    PackExport operation(Bot client,History h,String set,String title,int size,boolean review){
+        return new PackExport(client,h,owner,set,title,size,review,discard->{
+            if(discard)sets.remove(set);else sets.put(set,h.data);
+            save();
+        },Thread::sleep);
+    }
+    boolean prepare(PackExport run)throws Exception{
+        try{
+            if(run.prepare())return true;
+            plugin.lastExport=run.diagnostics();return false;
+        }catch(Exception e){run.fail(0,e);plugin.lastExport=run.diagnostics();throw e;}
+    }
+    Runnable pending(History h,String set){
+        return ()->ask("Сверьте набор",set+"\nTelegram пока не подтвердил прошлое добавление. Откройте набор и обновите его состав. Снимайте блокировку только после ручной проверки. Плагин не отметит стикер добавленным и не повторит отправку.",null,
+            "Проверил, снять блокировку",()->task("Сохраняю…",()->{
+                h.data.remove("pending");save();return ()->status.setText("Можно повторить выбор");
+            }));
+    }
     void runSelection(boolean telegram){
         if(selected.isEmpty()){status.setText("Сначала выберите стикеры");return;}
         List<Favourites> batch=new ArrayList<>(selected);
@@ -526,47 +610,47 @@ final class Panel {
         EditText title=create?input(p,nextTitle,"Название"):null;
         EditText key=create?input(p,"tt"+UUID.randomUUID().toString().substring(0,8)+suffix,"Короткое имя"):null;
         EditText emoticon=input(p,prefs.getString("emoji","🙂"),"Эмодзи");
-        int[] mode={0};
-        String[] policy={"Дольше 3 с · пропустить","Обрезать до 3 с","Ускорить до 3 с"};
-        Button clips=button(p,policy[0],()->{});
-        clips.setOnClickListener(v->Dark.menu(a).setTitle("Длинные анимации").setItems(policy,(d,i)->{
-            mode[0]=i;clips.setText(policy[i]);
-        }).show());
+        Button clips=button(p,clipLabel(),()->{});
+        clips.setOnClickListener(v->clipMenu(clips));
         ask(create?"Создать набор":"Добавить в "+history.data.optString("title"),
             "Выбрано "+batch.size()+" · владелец "+owner+". Неподдерживаемые форматы будут пропущены.",p,"Проверить",()->{
                 String set=create?key.getText().toString().trim():name;
                 String label=create?title.getText().toString().trim():null;
                 String emoji=emoticon.getText().toString().trim();
                 if(!Bot.validName(set,prefs.getString("username",""))||emoji.isEmpty()||
-                    (create&&(label.isEmpty()||label.length()>64||sets.has(set)))){
+                    (create&&(label.isEmpty()||label.length()>64||sets.has(existing(set))))){
                     status.setText("Проверьте название, суффикс, эмодзи и уникальность");return;
                 }
                 task("Проверяю набор…",()->{
                     Bot client=bot();
                     History h=create?new History(new JSONObject().put("title",label)):history;
-                    if(!create){
-                        h.sync(client.get(set));
-                        if(!h.reconcile()){
-                            return ()->ask("Проверьте набор","Telegram не подтвердил прошлое добавление. Сверьте состав вручную перед снятием блокировки.",null,
-                                "Я проверил",()->task("Сохраняю…",()->{h.data.remove("pending");save();return ()->status.setText("Повторите выбор");}));
-                        }
-                        save();
+                    PackExport run=operation(client,h,set,label,batch.size(),false);
+                    if(!prepare(run))return pending(h,set);
+                    int removed=0,legacy=0,known=0;
+                    for(int i=0;i<batch.size();i++){
+                        String id=batch.get(i).id;
+                        if(run.known(i+1,id))known++;
+                        else if(h.removed(id))removed++;
+                        else if(h.legacy(id))legacy++;
                     }
-                    int total=batch.size();
-                    batch.removeIf(f->h.known(f.id)&&!h.removed(f.id));
-                    int removed=0;
-                    for(Favourites f:batch)if(h.removed(f.id))removed++;
-                    int free=120-h.live.size();
-                    if(batch.isEmpty())return ()->status.setText("Уже в наборе · "+total);
-                    if(free<=0)return ()->ask("Набор заполнен","Создать следующий?",null,"Создать",()->nextPack(h,batch));
-                    int n=Math.min(free,batch.size());
-                    String summary="Опубликовать "+n+" · уже есть "+(total-batch.size())+
-                        (removed>0?"\nВнимание! Повторно выбраны удалённые вручную · "+removed:"")+
-                        (batch.size()>n?"\nОстаток можно поместить в следующий набор отдельно.":"");
-                    return ()->ask(label==null?set:label,summary,null,"Опубликовать",()->{
-                        selected.clear();selected.addAll(batch);mark();
-                        task("Подготовка…",()->publish(client,h,batch,set,label,emoji,n,mode[0]));
-                    });
+                    int free=History.LIMIT-h.count;
+                    int remaining=batch.size()-known;
+                    if(remaining==0){
+                        plugin.lastExport=run.diagnostics();
+                        return ()->{selected.removeAll(batch);apply();status.setText("Уже в наборе · "+batch.size());};
+                    }
+                    if(free<=0){
+                        run.note(0,"Набор заполнен");plugin.lastExport=run.diagnostics();
+                        batch.removeIf(f->h.known(f.id)&&!h.removed(f.id));
+                        return ()->ask("Набор заполнен","Создать следующий?",null,"Создать",()->nextPack(h,batch));
+                    }
+                    String summary="К проверке "+remaining+" · уже есть "+known+" · свободно "+free+
+                        (removed>0?"\nПовторно выбраны удалённые вручную · "+removed:"")+
+                        (legacy>0?"\nИз старой истории · "+legacy+". Файлы будут сверены заново. Отсутствующие могут вернуться в набор.":"")+
+                        (remaining>free?"\nОстаток можно поместить в следующий набор отдельно.":"");
+                    int mode=ClipPolicy.read(prefs);
+                    return ()->ask(label==null?set:label,summary,null,"Опубликовать",()->
+                        task("Подготовка…",()->publish(run,batch,emoji,mode)));
                 });
             });
     }
@@ -600,64 +684,48 @@ final class Panel {
         return ()->{selected.removeAll(saved);mark();status.setText(report);if(file!=null)ask("Оригиналы",report,null,"Открыть последний",()->
             a.startActivity(new Intent(Intent.ACTION_VIEW,file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));};
     }
-    Runnable publish(Bot client,History h,List<Favourites> batch,String set,String title,String emoji,int limit,int mode)throws Exception{
-        List<Favourites> done=new ArrayList<>();
-        int skipped=0,unsupported=0;
-        String error="";
-        for(int i=0;i<limit && !stop;i++){
-            Favourites f=batch.get(i);progress(i+1,limit);
+    Runnable publish(PackExport run,List<Favourites> batch,String emoji,int mode){
+        History h=run.history;
+        int i=0;
+        for(;i<batch.size()&&!stop;i++){
+            int index=i+1;
+            if(run.skipped(index))continue;
+            if(run.full())break;
+            Favourites f=batch.get(i);progress(index,batch.size());
+            byte[] raw;
+            try{raw=gallery.library.original(f,report);}
+            catch(Exception e){run.note(index,"Оригинал · "+Report.reason(e));continue;}
             try{
-                byte[] raw=gallery.library.original(f,report);
                 String hash=Media.hash(raw);
-                if(h.duplicate(hash)){
-                    h.record(f.id,hash,h.data.getString("sha"+hash));save();skipped++;done.add(f);continue;
-                }
+                if(run.sameSource(index,f.id,hash))continue;
                 boolean video=Media.moving(raw);
                 ui(()->formats.put(f.id,video?"Анимация":"Статика"));
                 byte[] converted;
                 try{converted=video?Motion.convert(raw,report,mode):Media.sticker(raw);}
-                catch(Exception unsupportedFormat){
-                    report.count("Конвертация · "+Media.type(raw)+" · "+Report.reason(unsupportedFormat));
-                    unsupported++;continue;
+                catch(Exception e){
+                    String why=e instanceof Motion.LongClip?"Дольше 3 секунд · пропуск":Report.reason(e);
+                    run.note(index,"Конвертация · "+Media.type(raw)+" · "+why);
+                    report.count("Конвертация · "+Media.type(raw)+" · "+why);
+                    continue;
                 }
                 if(stop)break;
-                JSONObject upload=client.upload(owner,converted);
-                String unique=upload.getString("file_unique_id");
-                if(h.live.contains(unique)){
-                    h.record(f.id,hash,unique);save();skipped++;done.add(f);continue;
-                }
-                if(stop)break;
-                h.data.put("pending",Bot.args("id",f.id,"hash",hash,"unique",unique));
-                sets.put(set,h.data);save();
-                try{client.publish(owner,set,title,upload.getString("file_id"),emoji,video);}
-                catch(Bot.Problem e){
-                    if(e.code>=400 && e.code<500){
-                        h.data.remove("pending");if(title!=null)sets.remove(set);save();
-                    }
-                    throw e;
-                }
-                title=null;
-                Set<String> before=new HashSet<>(h.live);
-                h.sync(client.get(set));
-                if(!h.reconcile()){
-                    Set<String> delta=new HashSet<>(h.live);delta.removeAll(before);
-                    if(delta.size()!=1)throw new Bot.Problem(0,"Сверьте набор перед повтором");
-                    h.record(f.id,hash,delta.iterator().next());
-                }
-                save();done.add(f);
-            }catch(Bot.Problem e){error=e.getMessage();break;}
-            catch(Exception e){if(h.data.has("pending")){error="Проверьте результат в Telegram";break;}error=Report.reason(e);}
+                run.send(index,f.id,hash,converted,emoji,()->stop);
+            }catch(Exception e){run.fail(index,e);i++;break;}
         }
-        String report="Добавлено "+(done.size()-skipped)+" из "+batch.size()+" · дубли "+skipped+
-            " · формат недоступен "+unsupported+(error.isEmpty()?"":"\n"+error);
-        boolean more=batch.size()>limit && done.size()==limit;
+        for(int j=i;j<batch.size();j++)if(!run.skipped(j+1))
+            run.note(j+1,stop?"Остановлено":run.full()?"Набор заполнен":"Очередь прервана");
+        List<Favourites> done=new ArrayList<>();
+        for(int j=0;j<batch.size();j++)if(run.done(j+1))done.add(batch.get(j));
+        plugin.lastExport=run.diagnostics();
+        String summary=run.summary();
+        boolean more=!stop&&run.full()&&done.size()<batch.size()&&!h.data.has("pending");
         return ()->{
-            selected.removeAll(done);mark();status.setText(report);
-            if(sets.has(set)){
-                choose(set);
-                if(more)ask("Разбить на части?",report,null,"Следующий набор",()->nextPack(h,selected));
-                else ask("Telegram",report,null,"Открыть набор",()->link(set,false));
-            }
+            selected.removeAll(done);mark();status.setText(summary);
+            if(sets.has(run.name)){
+                choose(run.name);
+                if(more)ask("Разбить на части?",summary,null,"Следующий набор",()->nextPack(h,selected));
+                else ask("Telegram",summary,null,"Открыть набор",()->link(run.name,false));
+            }else ask("Telegram",summary,null,null,null);
         };
     }
 }

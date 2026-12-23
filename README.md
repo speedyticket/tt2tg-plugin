@@ -6,7 +6,7 @@
 
 TT2TG is a user plugin for **TikTok MC 1.0.6 Beta, TikTok 47.9.3, Plugin API 3** on Android 10+. It reads the loaded favourites, saves originals to Downloads and can publish selected stickers to sets owned by your Telegram account. It runs on your phone. The interface is currently in Russian.
 
-**0.3.0** adds a Telegram connection check, cached previews, automatic playback and on-device WebM conversion from a long press. Install over 0.2.1 and restart TikTok. Your plugin ID and settings stay the same.
+**0.3.1** verifies additions against Telegram's set contents and remembers your long animation preference. Install over 0.3.0 and restart TikTok. Your plugin ID and settings stay the same.
 
 ## How it works
 
@@ -25,6 +25,8 @@ An exact URL lookup in TikTok's encoded Fresco cache precedes a network request.
 **Check connection** probes the public HTTPS endpoint, then calls getMe, getWebhookInfo and a non-acknowledging getUpdates request on a dedicated bot. Ordinary calls use JSON. Only file uploads use multipart. The report lists stages, durations, exception classes, HTTP statuses and Telegram codes. Keep your token private. TT2TG uses the username returned by getMe without checking the ending.
 
 Bot-managed set names must end in `_by_<bot_username>` under the [Bot API](https://core.telegram.org/bots/api#createnewstickerset). The [Android import intent](https://github.com/DrKLO/TelegramStickersImport) creates a new set every time. For a manually chosen short name, use Telegram's own sticker tools. A set created outside the bot cannot be maintained by TT2TG through that bot.
+
+[addStickerToSet](https://core.telegram.org/bots/api#addstickertoset) can succeed for a duplicate without changing the set. TT2TG checks the short name and contents via [getStickerSet](https://core.telegram.org/bots/api#getstickerset). It publishes using file_id and confirms an addition only when the uploaded file_unique_id appears and the count increases. Only reads are retried. Changed identifiers and simultaneous edits may require manual verification. Stickers are sent in selection order.
 
 ### Source comparison
 
@@ -47,9 +49,9 @@ The first command runs offline tests after dependency setup. The optional second
 
 | Evidence | Status |
 | --- | --- |
-| Device | 0.2.1 loaded 49 favourites and displayed images and animated long-press previews. The connection failure happened before bot binding. Its exact network cause is unknown. |
-| Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, bot request mocks and per-set history. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
-| Pending on Android | 0.3.0 timings, autoplay, MediaStore, Android VP9 output, Keystore, real bot linking and pack writes. |
+| Device | 0.3.0 connected to Telegram, created a pack, cached media and played animated previews. Later additions did not appear in the Telegram client. |
+| Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, simulated Telegram writes, delayed reads, concurrent edits, duplicates, interruption recovery and animation preferences. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
+| Pending on Android | 0.3.1 additions, legacy history checks, animation preferences after restart, MediaStore and Android VP9 output. |
 | Limits | Only loaded pages. Format filters may need to download originals. No automatic destructive sync. |
 
 Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–60000 ms are skipped for publication. Clips longer than three seconds are skipped by default. Choose trimming or speeding up explicitly. Original download is independent.

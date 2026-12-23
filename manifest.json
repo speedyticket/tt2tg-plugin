@@ -1,7 +1,7 @@
 {
   "id":"speedyticket.tt2tg",
   "name":"TT2TG",
-  "version":"0.3.0",
+  "version":"0.3.1",
   "author":"speedyticket",
   "description":"Download favourite stickers or publish to your Telegram sets",
   "description_ru":"Избранные стикеры на телефон и в Telegram",

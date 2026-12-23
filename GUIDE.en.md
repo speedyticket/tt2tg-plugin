@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.0 over the prior version and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.1 over 0.3.0 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -32,9 +32,11 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 ## Publishing and adding stickers
 
 - Select items. Tap the **pack icon with a plus → Новый набор**. Enter a title, check the short name ending in `_by_botusername` and choose an emoji. Tap **Проверить** to review. Only **Опубликовать** starts sending media to Telegram. Pack links can be shared.
-- Clips longer than three seconds are skipped by default. Choose trim or speed up in the export dialog to include them.
+- Open **Settings → Дольше 3 с** to skip (default), trim or speed up long clips. Changing this option in either export dialog immediately updates the same saved preference, even if you close the dialog.
 - For an existing set, open the pack list, choose your pack and tap **Выбрать новые**. Review, tap **В Telegram** and confirm. TT2TG remembers the last pack and appends stickers. Creating another pack when full needs a separate confirmation.
-- Completed items are deselected. Check the set before retrying remaining items. **Стоп** stops after the current operation. After a restart, select the pack and new items again. Verify any unconfirmed addition manually.
+- Use **Наборы → your pack → Обновить** to fetch the current set. Check the short name, count out of 120 and last sync time. Use **Открыть в Telegram** to open the pack. Confirmed additions can take time to appear in the client.
+- **Сверить историю 0.3.0** is available for loaded favourites with legacy records. They stay out of automatic selection and the in-pack filter until verified. After confirmation, TT2TG replaces the selection and uploads files for comparison without publishing. Review any remaining selection. Different conversion settings can produce different files. Deselect unwanted items before exporting.
+- **Стоп** stops after the current operation. Confirmed items and duplicates are deselected. Use **Обновить** to reconcile uncertain results without sending another publication request. Check the pack manually before clearing any unresolved operation. **Settings → Диагностика → Скопировать** copies export counts, control reads and skip reasons by selection number. The report stays in memory until the next operation or process exit.
 - Items removed by hand are excluded from automatic selection using local history. Explicitly selecting one triggers a warning. A history reset or link import cannot recover all mappings. Check the set manually.
 - Format filters inspect unknown originals automatically, which uses bandwidth. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
 - **Settings → Отключить и удалить данные** removes local preferences and history. Downloads and Telegram sets remain. Install updates over the existing plugin with the same ID, `speedyticket.tt2tg`, and check settings after restarting.

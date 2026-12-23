@@ -6,11 +6,12 @@ public final class Main extends Plugin {
     volatile boolean active;
     volatile Bot bot;
     private Panel panel;
+    volatile String lastExport="";
     final Bot.Log telegram=new Bot.Log();
     Library library;
     @Override public void onStart(Context context) {
         active = true;
-        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.3.0", () -> {
+        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.3.1", () -> {
             android.app.Activity a = host().screen();
             if (active && a != null) a.runOnUiThread(() -> {
                 if (!active || a.isFinishing()) return;

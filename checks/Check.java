@@ -39,6 +39,7 @@ public class Check {
     public static void main(String[] args)throws Exception{
         NetworkCheck.run();
         BotCheck.run();
+        ExportCheck.run();
         CacheCheck.run();
         List<Item> input=new ArrayList<>();
         for(long i=1;i<=1500;i++){Item item=new Item();item.stickerBase.id=i;input.add(item);input.add(item);}
@@ -79,13 +80,13 @@ public class Check {
         Bot.multipart(body,"test",bot.sent,null);
         assert body.toString("UTF-8").contains("🙂") && body.toString("UTF-8").endsWith("--test--\r\n");
         History h=new History(new JSONObject());
-        JSONObject set=Bot.args("title","Pack","sticker_type","regular","stickers",new JSONArray().put(Bot.args("file_unique_id","u")));
-        h.sync(set);h.data.put("pending",Bot.args("id","123","hash","h","unique","u"));
-        assert h.reconcile() && h.known("123") && !h.removed("123") && h.duplicate("h");
+        JSONObject set=Bot.args("name","target","title","Pack","sticker_type","regular","stickers",new JSONArray().put(Bot.args("file_unique_id","u","file_id","ref")));
+        h.sync("target",set);h.data.put("pending",Bot.args("id","123","hash","h","unique","u"));
+        assert h.reconcile() && h.known("123") && !h.removed("123") && "u".equals(h.duplicate("h"));
         History other=new History(new JSONObject());
         assert !other.known("123");
-        h.sync(set.put("stickers",new JSONArray()));
-        assert h.removed("123") && !h.duplicate("h");
+        h.sync("target",set.put("stickers",new JSONArray()));
+        assert h.removed("123") && h.duplicate("h")==null;
         h.data.put("pending",Bot.args("id","2","hash","j","unique","z"));
         assert !h.reconcile();
         try{Webm.mux(512,512,3001,Arrays.asList(gif),Arrays.asList(gif));throw new AssertionError();}
