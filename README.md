@@ -6,7 +6,7 @@
 
 TT2TG is a user plugin for **TikTok MC 1.0.6 Beta, TikTok 47.9.3, Plugin API 3** on Android 10+. It reads the loaded favourites, saves originals to Downloads and can publish selected stickers to sets owned by your Telegram account. It runs on your phone. The interface is currently in Russian.
 
-**0.3.4** shows the server pack contents, retries a timed-out file check and keeps unresolved additions for separate review. Install over 0.3.3, restart TikTok and open **Наборы → your pack → Состав с сервера**.
+**0.3.5** allows screenshots of server previews and adds a guide for refreshing a stale pack in Telegram. Install over 0.3.4 and restart TikTok. Open **Наборы → your pack → Состав с сервера → В Telegram старый состав?**.
 
 ## How it works
 
@@ -53,7 +53,7 @@ The first command runs offline tests after dependency setup. The optional second
 | --- | --- |
 | Device | 0.3.0 connected to Telegram, created a pack, cached media and played animated previews. Later additions did not appear in the Telegram client. |
 | Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, simulated Telegram writes, delayed reads, concurrent edits, duplicates, interruption recovery and animation preferences. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
-| Pending on Android | 0.3.4 pack previews and file comparison, deletion, additions, legacy history checks, animation preferences after restart, MediaStore and Android VP9 output. |
+| Pending on Android | 0.3.5 screenshots, pack previews and file comparison, deletion, additions, legacy history checks, animation preferences after restart, MediaStore and Android VP9 output. |
 | Limits | Only loaded pages. Format filters may need to download originals. No automatic destructive sync. |
 
 Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–60000 ms are skipped for publication. Clips longer than three seconds are skipped by default. Choose trimming or speeding up explicitly. Original download is independent.

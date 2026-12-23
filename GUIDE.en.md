@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.4 over 0.3.3 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.5 over 0.3.4 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -45,9 +45,11 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 ## If the Telegram client shows an old pack
 
 1. Keep your local history. Open **Наборы → your pack → Состав с сервера** and check the short name and count. TT2TG reads the list and previews directly from Telegram. The last page opens first. Videos appear as still frames.
-2. If the client shows fewer stickers, copy the link from that screen and open it in a different Telegram client. Multiple packs can share a title. Keep the existing set.
+2. If the client shows fewer stickers, copy the link from that screen and open it in a different Telegram client. If only the Android client is out of date, open Telegram’s sticker settings, tap ⋮ beside the set and choose **Archive** or **Hide**. Wait for the Undo button to disappear. Return to TT2TG, tap **Открыть в Telegram** and add the pack again. Skip this step if archiving is unavailable. Never choose **Delete for everyone** to refresh a set.
 3. Tap **Сверить вручную** to compare unresolved uploads with the indicated pack positions. Tap **Это один и тот же стикер** only for a clear match. Check video playback in Telegram as well. **Пропустить без подтверждения** excludes the item from automatic selection. Select it again from **Все** if needed.
 4. After restarting, select the remaining stickers and check the destination before publishing. Confirmed and deferred items are excluded from repeated sends. An uncertain write without a match or a missing count increase pauses the queue for review.
+
+Screenshots are enabled for server previews and enlarged stickers. Hide the title and short name before sharing if you want to keep the link private. Capture protection remains enabled for manual comparisons and token entry.
 
 ## Removing one pack
 

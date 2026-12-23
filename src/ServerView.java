@@ -27,9 +27,7 @@ final class ServerView {
     }
     private AlertDialog dialog(LinearLayout body,String title){
         ScrollView scroll=new ScrollView(p.a);scroll.addView(body);
-        AlertDialog d=Dark.menu(p.a).setTitle(title).setView(scroll).setNegativeButton("Закрыть",null).create();
-        d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        return d;
+        return Dark.menu(p.a).setTitle(title).setView(scroll).setNegativeButton("Закрыть",null).create();
     }
     void show(){
         p.task("Запрашиваю состав Telegram…",()->{
@@ -110,9 +108,19 @@ final class ServerView {
         p.button(body,"Открыть в Telegram",()->p.link(set,false));
         p.button(body,"Скопировать ссылку",()->p.link(set,true));
         if(h.needsReview())p.button(body,"Сверить вручную",()->{d.dismiss();review();});
-        p.button(body,"Обновить",()->{d.dismiss();show();});
+        p.button(body,"Обновить с сервера",()->{d.dismiss();show();});
+        p.button(body,"В Telegram старый состав?",this::refreshHelp);
         d.show();
         p.worker.execute(()->{for(Runnable job:jobs)if(open.get()&&!p.closed)job.run();else break;});
+    }
+    private void refreshHelp(){
+        p.ask("Как обновить набор в Telegram",
+            "Если нужные стикеры уже видны здесь, повторно отправлять их не нужно.\n\n"+
+            "1. Скопируйте ссылку. Проверьте этот адрес в другом клиенте Telegram.\n\n"+
+            "2. Если в Telegram для Android осталась старая копия, откройте настройки стикеров. В меню набора выберите «В архив» или «Скрыть». Если такого пункта нет, пропустите шаг.\n\n"+
+            "3. Дождитесь, пока исчезнет кнопка «Отменить». В TT2TG нажмите «Открыть в Telegram» и снова добавьте набор.\n\n"+
+            "Не выбирайте «Удалить для всех».",
+            null,"Скопировать ссылку",()->p.link(set,true));
     }
     void review(){
         List<JSONObject> ops=h.reviews();
@@ -140,6 +148,8 @@ final class ServerView {
             return ()->{
                 LinearLayout b=p.column();
                 AlertDialog d=dialog(b,"Сверка · "+(index+1)+" из "+ops.size());
+                // This comparison can include unpublished TikTok favourites.
+                d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 p.label(b,set,14);
                 LinearLayout labels=p.row(b),images=p.row(b);
                 p.label(labels,upload==null?"TikTok":"Отправлено",13);
