@@ -184,7 +184,7 @@ class Bot {
                         throw new Problem(0,"Неверные данные бота");
                 }else if(method.equals("getWebhookInfo"))reply.getJSONObject("result").getString("url");
                 else if(method.equals("getUpdates"))reply.getJSONArray("result");
-                else if(method.equals("uploadStickerFile")||method.equals("getStickerSet"))reply.getJSONObject("result");
+                else if(method.equals("uploadStickerFile")||method.equals("getStickerSet")||method.equals("getFile"))reply.getJSONObject("result");
                 else if(!Boolean.TRUE.equals(answer))throw new Problem(0,"Telegram не подтвердил операцию");
                 return answer;
             }
@@ -220,6 +220,34 @@ class Bot {
     }
     JSONObject info(String method)throws Exception{return (JSONObject)request(method,args(),null);}
     JSONObject get(String name)throws Exception{return (JSONObject)request("getStickerSet",args("name",name),null);}
+    HttpsURLConnection openFile(String path)throws IOException{
+        return (HttpsURLConnection)new URL("https://api.telegram.org/file/bot"+secret+"/"+path).openConnection();
+    }
+    // A reference obtained from Telegram is resolved only on the Bot API host.
+    String stickerHash(String file,String unique)throws Exception{
+        JSONObject meta=(JSONObject)request("getFile",args("file_id",file),null);
+        if(!unique.equals(History.identifier(meta,"file_unique_id")))
+            throw new Problem(0,"getFile · другой идентификатор файла");
+        String path=meta.optString("file_path","");
+        int limit=1<<20;
+        if(!path.matches("[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.][A-Za-z0-9]+")||meta.optLong("file_size")>limit)
+            throw new Problem(0,"getFile · недопустимый путь или размер");
+        HttpsURLConnection c=null;
+        try{
+            c=openFile(path);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+            c.setConnectTimeout(12000);c.setReadTimeout(20000);
+            c.setRequestProperty("Accept-Encoding","identity");
+            int status=c.getResponseCode();
+            if(status!=200)throw new Problem(status,"Сверка файла · HTTP "+status);
+            byte[] bytes=Media.read(c.getInputStream(),limit);
+            String type=Media.type(bytes);
+            if(!("webp".equals(type)||"webm".equals(type))||meta.optLong("file_size",bytes.length)!=bytes.length)
+                throw new Problem(0,"Сверка файла · неверный размер или формат");
+            return Media.hash(bytes);
+        }catch(Problem e){throw e;}
+        catch(Exception e){throw new Problem(0,"Сверка файла · "+Report.reason(e));}
+        finally{if(c!=null)try{c.disconnect();}catch(RuntimeException ignored){}}
+    }
     void deleteSet(String name)throws Exception{
         if(!Boolean.TRUE.equals(request("deleteStickerSet",args("name",name),null)))
             throw new Problem(0,"Telegram не подтвердил удаление");

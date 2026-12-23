@@ -9,7 +9,7 @@ import java.security.cert.Certificate;
 import org.json.*;
 
 final class BotCheck {
-    static final class Exchange extends HttpsURLConnection {
+    static class Exchange extends HttpsURLConnection {
         final ByteArrayOutputStream body=new ByteArrayOutputStream();
         int status=200;
         String reply;
@@ -56,6 +56,29 @@ final class BotCheck {
         exchanges.add(file);client.upload(123,new byte[]{1,2});
         assert file.getRequestProperty("Content-Type").startsWith("multipart/form-data; boundary=");
         assert file.body.toString("UTF-8").contains("name=\"sticker\"");
+        List<String> paths=new ArrayList<>();
+        Bot downloads=new Bot(sample,log){
+            HttpsURLConnection open(String method){assert method.equals("getFile");return exchanges.remove();}
+            HttpsURLConnection openFile(String path){paths.add(path);return exchanges.remove();}
+        };
+        for(String path:new String[]{"../private.webp","https://example.invalid/x","a/private?token=x","/x.webp","a/%2e%2e"}){
+            exchanges.add(new Exchange(Bot.args("ok",true,"result",Bot.args("file_unique_id","one","file_path",path)).toString()));
+            try{downloads.stickerHash("ref","one");throw new AssertionError();}
+            catch(Bot.Problem expected){}
+        }
+        assert paths.isEmpty();
+        for(int code:new int[]{200,302,404}){
+            String path="stickers/file_77.webp";
+            exchanges.add(new Exchange(Bot.args("ok",true,"result",Bot.args("file_unique_id","one","file_path",path,
+                "file_size",ExportCheck.IMAGE.length)).toString()));
+            exchanges.add(new Exchange(""){
+                public int getResponseCode(){assert !getInstanceFollowRedirects()&&!getUseCaches();return code;}
+                public InputStream getInputStream(){assert code==200;return new ByteArrayInputStream(ExportCheck.IMAGE);}
+            });
+            try{assert downloads.stickerHash("ref","one").equals(Media.hash(ExportCheck.IMAGE));assert code==200;}
+            catch(Bot.Problem e){assert e.code==code&&code!=200;}
+        }
+        assert paths.size()==3&&!log.summary().contains("file_77")&&!log.summary().contains(sample);
         for(int code:new int[]{-1,-2,-3,401,409,502,200,429}){
             Exchange bad=new Exchange(code==200?"<html>private_value":Bot.args("ok",false,"description","private_value","error_code",code).toString());
             bad.status=code;exchanges.add(bad);

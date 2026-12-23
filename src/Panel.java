@@ -239,7 +239,7 @@ final class Panel {
         shown.clear();
         for(Favourites f:all){
             boolean known=history!=null && history.known(f.id);
-            if(filter.equals("Все") || (filter.equals("Новые")&&!known&&(history==null||!history.legacy(f.id))) ||
+            if(filter.equals("Все") || (filter.equals("Новые")&&(history==null||history.automatic(f.id))) ||
                 (filter.equals("В наборе")&&known&&!history.removed(f.id)) ||
                 filter.equals(formats.get(f.id)))shown.add(f);
         }
@@ -358,7 +358,7 @@ final class Panel {
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
             "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.2":prefs.getString("profile","")+
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.3.3":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -532,6 +532,9 @@ final class Panel {
         AlertDialog d=Dark.menu(a).setView(scroll).setNegativeButton("Закрыть",null).create();
         button(p,"Обновить",()->{d.dismiss();sync(false,true);});
         button(p,"Открыть в Telegram",()->link(name,false));
+        if(history.data.has("pending")){
+            button(p,"Сверить вручную",()->{d.dismiss();pending(history,name).run();});
+        }
         button(p,"Выбрать новые",()->{d.dismiss();sync(true);});
         button(p,"Скопировать ссылку",()->link(name,true));
         for(Favourites f:all)if(history.legacy(f.id)){
@@ -584,7 +587,7 @@ final class Panel {
         task("Проверяю набор…",()->{
             JSONObject data=sets.optJSONObject(key);
             History h=new History(data==null?new JSONObject():data);
-            h.sync(key,bot().get(key));h.reconcile();sets.put(key,h.data);save();
+            h.sync(key,bot().get(key));h.reconcile(bot());sets.put(key,h.data);save();
             return ()->{choose(key);history=h;verified=true;packMenu();};
         });
     }
@@ -602,18 +605,23 @@ final class Panel {
                 if(e.issue==Bot.Issue.MISSING)return ()->missing(name);
                 throw e;
             }
-            boolean certain=history.reconcile();save();
+            JSONObject previous=history.data.optJSONObject("pending");
+            boolean certain=history.reconcile(bot());save();
+            if(previous!=null)plugin.telegram.add("Сверка · "+history.verification);
             plugin.telegram.add("getStickerSet · "+history.count+" из "+History.LIMIT+
                 (certain?"":" · операция не подтверждена"));
             return ()->{
                 verified=true;
+                if(previous!=null&&certain)selected.removeIf(f->f.id.equals(previous.optString("id")));
                 if(select&&certain){
                     selected.clear();filter="Все";
-                    for(Favourites f:all)if(!history.known(f.id)&&!history.legacy(f.id))selected.add(f);
+                    for(Favourites f:all)if(history.automatic(f.id))selected.add(f);
                 }
                 apply();
                 status.setText(certain?"В наборе "+history.count+" из "+History.LIMIT:"Осталась неподтверждённая операция. Сверьте набор");
+                if(previous!=null&&certain)status.setText("Стикер подтверждён · повторная отправка не нужна");
                 if(showPack)packMenu();
+                else if(!certain)pending(history,name).run();
             };
         });
     }
@@ -649,10 +657,33 @@ final class Panel {
         }catch(Exception e){run.fail(0,e);plugin.lastExport=run.diagnostics();throw e;}
     }
     Runnable pending(History h,String set){
-        return ()->ask("Сверьте набор",set+"\nTelegram пока не подтвердил прошлое добавление. Откройте набор и обновите его состав. Снимайте блокировку только после ручной проверки. Плагин не отметит стикер добавленным и не повторит отправку.",null,
-            "Проверил, снять блокировку",()->task("Сохраняю…",()->{
-                h.data.remove("pending");save();return ()->status.setText("Можно повторить выбор");
+        return ()->{
+            JSONObject op=h.data.optJSONObject("pending");
+            if(op==null)return;
+            String id=op.optString("id");
+            LinearLayout p=column();
+            label(p,set+"\nОбновите состав или сравните стикер с набором в Telegram.",15);
+            for(Favourites f:all)if(f.id.equals(id)){
+                Bitmap tile=gallery.library.thumbs.get(f.key);
+                if(tile!=null){
+                    ImageView preview=new ImageView(a);
+                    preview.setImageBitmap(tile);p.addView(preview,-1,dp(100));
+                }
+                Integer index=numbers.get(id);
+                label(p,index==null?"Стикер сейчас не выделен":"Стикер №"+index+" в текущем выборе",14);
+                break;
+            }
+            button(p,"Открыть в Telegram",()->link(set,false));
+            label(p,"После проверки снимите блокировку. Плагин исключит этот стикер из выделения и автовыбора без отметки об успешной отправке. Если его нет в наборе, выберите его заново в разделе «Все».",14);
+            ask("Сверьте набор",null,p,"Снять блокировку",()->task("Сохраняю…",()->{
+                h.skipPending(op);
+                try{save();}catch(Exception e){h.data.remove("skip:"+id);h.data.put("pending",op);throw e;}
+                return ()->{
+                    selected.removeIf(f->f.id.equals(id));mark();
+                    status.setText("Блокировка снята · выбрано "+selected.size());
+                };
             }));
+        };
     }
     void conflict(String set,String title,String emoji,JSONObject remote){
         String key=existing(set);

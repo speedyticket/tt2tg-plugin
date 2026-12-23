@@ -14,7 +14,16 @@ final class ExportCheck {
         String uploaded="new",visibleLater,replyName=SET;
         int delay,reads,uploads;
         boolean unrelated,noChange,loseResponse,failRead,forbid;
+        int comparisons;
+        boolean reidentify;
+        final Map<String,String> digests=new HashMap<>();
         Server(){super("");}
+        @Override String stickerHash(String file,String unique)throws Exception{
+            comparisons++;
+            assert file.equals("rotated-"+unique)||file.equals("file-"+unique);
+            if(!digests.containsKey(unique))throw new Problem(400,"getFile · файл недоступен");
+            return digests.get(unique);
+        }
         void append(String id){rows.put(args("file_unique_id",id,"file_id","rotated-"+id));}
         @Override Object request(String method,JSONObject fields,byte[] media)throws Problem{
             if(method.equals("getStickerSet")){
@@ -26,6 +35,7 @@ final class ExportCheck {
             assert fields.getLong("user_id")==42;
             if(method.equals("uploadStickerFile")){
                 uploads++;formats.add(fields.getString("sticker_format"));
+                try{digests.put(uploaded,Media.hash(media));}catch(Exception e){throw new AssertionError(e);}
                 return args("file_id","file-"+uploaded,"file_unique_id",uploaded);
             }
             assert SET.equals(fields.getString("name"));
@@ -36,7 +46,10 @@ final class ExportCheck {
             assert sticker.getString("sticker").equals("file-"+uploaded);
             writes.add(method+" "+uploaded);
             if(forbid)throw new Problem(400,"отказ");
-            if(unrelated)append("stranger");
+            if(reidentify){
+                visibleLater="published-"+uploaded;
+                digests.put(visibleLater,digests.get(uploaded));
+            }else if(unrelated){append("stranger");digests.put("stranger","different");}
             else if(!noChange)visibleLater=uploaded;
             if(loseResponse)throw new Problem(0,"таймаут");
             return true;
@@ -174,6 +187,42 @@ final class ExportCheck {
         try{s.send(run,1,"b",IMAGE);throw new AssertionError();}
         catch(Bot.Problem expected){}
         assert s.bot.writes.isEmpty()&&!run.done(1);
+        // A 0.3.2 creation was accepted but Telegram returned a different sticker ID.
+        s=new Session();s.bot.append("published-old");
+        s.saved=Bot.args("pending",Bot.args("id","source-old","hash","hash-old","file","file-old",
+            "unique","old","before",0)).toString();
+        s.bot.digests.put("old",Media.hash(IMAGE));s.bot.digests.put("published-old",Media.hash(IMAGE));
+        s.bot.reidentify=true;
+        run=s.start(42,false);
+        assert s.bot.comparisons==2&&s.bot.uploads==0&&s.bot.writes.isEmpty();
+        assert run.known(1,"source-old")&&!new JSONObject(s.saved).has("pending");
+        assert run.history.duplicate("hash-old").equals("published-old");
+        for(int i=2;i<=42;i++)s.send(run,i,"next"+i,i%2==0?VIDEO:IMAGE);
+        assert s.bot.uploads==41&&s.bot.writes.size()==41&&run.history.count==42;
+        assert run.summary().contains("Добавлено 41")&&run.diagnostics().contains("SHA-256");
+        assert !run.diagnostics().contains("published-old")&&!run.diagnostics().contains(Media.hash(IMAGE));
+        assert s.bot.comparisons==43;
+        // New creations persist the exact sent bytes' digest before attempting the write.
+        s=new Session();s.bot.reidentify=true;run=s.start(2,true);
+        s.send(run,1,"first",IMAGE);s.send(run,2,"second",VIDEO);
+        assert run.done(1)&&run.done(2)&&s.bot.comparisons==2;
+        assert s.bot.writes.equals(Arrays.asList("createNewStickerSet first","addStickerToSet second"));
+        // Unrelated changes with the same count increase must still fail closed.
+        s=new Session();s.bot.unrelated=true;run=s.start(1,true);
+        try{s.send(run,1,"first",IMAGE);throw new AssertionError();}
+        catch(Bot.Problem expected){}
+        assert !run.done(1)&&s.bot.comparisons==1&&new JSONObject(s.saved).has("pending");
+        assert run.diagnostics().contains("Разные идентификаторы и содержимое файлов");
+        s.bot.digests.clear();
+        History unresolved=new History(new JSONObject(s.saved));
+        unresolved.sync(SET,s.bot.get(SET));
+        assert !unresolved.reconcile(s.bot)&&unresolved.data.has("pending");
+        assert unresolved.verification.contains("недоступен");
+        unresolved.skipPending(unresolved.data.getJSONObject("pending"));
+        History reopened=new History(new JSONObject(unresolved.data.toString()));
+        assert !reopened.known("source-first")&&!reopened.automatic("source-first")&&reopened.automatic("other");
+        assert !reopened.data.has("pending");
+        System.out.println("OK: 0.3.2 recovery, one existing + 41 new stickers, different IDs, mismatched files and manual skip");
         Map<String,Integer> disk=new HashMap<>();
         assert ClipPolicy.read(prefs(disk))==0;
         for(int mode:new int[]{1,2,0}){

@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.2 over 0.3.1 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.3.3 over 0.3.2 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -41,6 +41,12 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 - Items removed by hand are excluded from automatic selection using local history. Explicitly selecting one triggers a warning. A history reset or link import cannot recover all mappings. Check the set manually.
 - Format filters inspect unknown originals automatically, which uses bandwidth. If a codec or format is unsupported, use the down arrow to save the original. Animations are never silently flattened for publication.
 - **Settings → Отключить и удалить данные** removes local preferences and history. Downloads and Telegram sets remain. Install updates over the existing plugin with the same ID, `speedyticket.tt2tg`, and check settings after restarting.
+
+## If a new pack stops at one sticker
+
+1. Keep the local history and tap **Наборы → your pack → Обновить**. Wait for verification. This never repeats publication.
+2. If the warning persists, tap **Сверить вручную → Открыть в Telegram** and compare the sticker. **Снять блокировку** excludes it from both the selection and automatic selection without recording a successful export.
+3. Review the selection. After restarting, select the desired stickers again. If the skipped item is missing, select it under **Все**. Tap **В Telegram** and verify the existing pack address before publishing.
 
 ## Removing one pack
 

@@ -49,7 +49,8 @@ final class PackExport {
     boolean prepare()throws Exception{
         if(title==null){
             read(0,"перед экспортом");
-            boolean resolved=history.reconcile();
+            boolean resolved=history.reconcile(bot);
+            if(!history.verification.isEmpty())note(0,history.verification);
             store.save(false);
             if(!resolved){
                 uncertain=true;
@@ -92,7 +93,7 @@ final class PackExport {
         if(history.count>=History.LIMIT)throw new Bot.Problem(400,"Набор заполнен");
         if(stopped.getAsBoolean()){note(index,"Остановлено до публикации");return;}
         int prior=history.count;
-        history.data.put("pending",Bot.args("id",id,"hash",hash,"unique",unique,"file",file,"before",prior));
+        history.begin(id,hash,unique,file,media);
         store.save(false);
         uncertain=true;
         after=-1;
@@ -111,6 +112,7 @@ final class PackExport {
         }
         title=null;
         int attempt=0;
+        Set<String> checked=new HashSet<>();
         for(int ms:new int[]{0,400,900,1800}){
             if(ms>0)delay.waitFor(ms);
             try{
@@ -119,17 +121,17 @@ final class PackExport {
                 if(e.code==429||e.code==403||e.code==401||Thread.currentThread().isInterrupted())throw e;
                 continue;
             }
-            if(!history.contains(unique,file)){
-                note(index,history.count==prior?"Количество прежнее, файл не найден":"Состав изменился без нужного файла");
+            if(history.count<=prior){
+                note(index,history.contains(unique,file)?"Файл найден без роста набора · нужна сверка":"Количество не выросло, файл не найден");
                 continue;
             }
-            if(history.count<=prior){
-                note(index,"Файл найден без роста набора · нужна сверка");continue;
+            if(!history.reconcile(bot,checked)){
+                note(index,history.verification);
+                continue;
             }
-            history.reconcile();
             uncertain=false;
             added.put(index,id);
-            note(index,"Подтверждён file_unique_id"+(attempt>1?" с задержкой":""));
+            note(index,history.verification+(attempt>1?" · контроль "+attempt:""));
             store.save(false);
             return;
         }
