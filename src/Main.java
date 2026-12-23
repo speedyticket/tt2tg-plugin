@@ -8,7 +8,7 @@ public final class Main extends Plugin {
     private Panel panel;
     @Override public void onStart(Context context) {
         active = true;
-        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.2.0", () -> {
+        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.2.1", () -> {
             android.app.Activity a = host().screen();
             if (active && a != null) a.runOnUiThread(() -> {
                 if (!active || a.isFinishing()) return;

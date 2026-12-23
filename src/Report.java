@@ -19,6 +19,15 @@ final class Report {
     private long bytes;
     private int min=Integer.MAX_VALUE,max;
 
+    private final Map<String,int[]> ranges=new LinkedHashMap<>();
+    synchronized void dimensions(String label,int width,int height){
+        if(width<=0 || height<=0){count(label+" · размер не указан");return;}
+        int[] range=ranges.get(label);
+        if(range==null){range=new int[]{width,height,width,height};ranges.put(label,range);}
+        long area=(long)width*height;
+        if(area<(long)range[0]*range[1]){range[0]=width;range[1]=height;}
+        if(area>(long)range[2]*range[3]){range[2]=width;range[3]=height;}
+    }
     synchronized void count(String label){counts.put(label,counts.getOrDefault(label,0)+1);}
     synchronized void image(String id,boolean ok){
         if(ok){loaded.add(id);failed.remove(id);}
@@ -31,7 +40,7 @@ final class Report {
         if(kind.isEmpty())kind=n==0?"пусто":Media.at(data,0,"<")?"HTML/XML":Media.at(data,0,"{")?"JSON":"неизвестный";
         else if(Media.moving(data))kind+=" (видео / анимация)";
         count("Данные · "+kind);
-        if(samples.size()==12)samples.removeFirst();
+        if(samples.size()==5)samples.removeFirst();
         samples.addLast(source+" · "+(status>0?"HTTP "+status:"кэш")+" · "+kind+" · "+n+" Б");
     }
     static String reason(Throwable t){
@@ -52,12 +61,17 @@ final class Report {
         return "Ошибка обработки";
     }
     synchronized String summary(int found){
-        StringBuilder s=new StringBuilder("TT2TG 0.2.0 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
+        StringBuilder s=new StringBuilder("TT2TG 0.2.1 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
         s.append("Найдено ").append(found).append(" · превью загружено ").append(loaded.size())
             .append(" · ошибок ").append(failed.size())
             .append(" · без результата ").append(Math.max(0,found-loaded.size()-failed.size()))
             .append("\nПолучено ").append(bytes).append(" Б");
         if(max>0)s.append(" · диапазон ").append(min).append("–").append(max).append(" Б");
+        for(Map.Entry<String,int[]> range:ranges.entrySet()){
+            int[] d=range.getValue();
+            s.append("\n").append(range.getKey()).append(" · ").append(d[0]).append("×").append(d[1])
+                .append(" – ").append(d[2]).append("×").append(d[3]);
+        }
         for(Map.Entry<String,Integer> entry:counts.entrySet())s.append("\n").append(entry.getKey()).append(" × ").append(entry.getValue());
         if(!samples.isEmpty())s.append("\nПоследние файлы");
         for(String sample:samples)s.append("\n").append(sample);

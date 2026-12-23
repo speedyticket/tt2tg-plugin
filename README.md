@@ -1,16 +1,20 @@
+**English** · [Русский](README.ru.md)
+
 # TT2TG for Android
 
-TT2TG 0.2.0 is a **device-test build** of a TikTok MC user plugin. It reads the loaded favourites snapshot, saves original files to Downloads and can send selected stickers to a personal Telegram bot. No service, browser login, APK replacement or separate companion app is required by the design.
+[Download TT2TG.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG.mtp) · [Installation and BotFather](GUIDE.en.md) · [Releases](https://github.com/speedyticket/tt2tg-plugin/releases)
 
-[Установка, BotFather и проверка на телефоне](GUIDE.ru.md)
+TT2TG is a user plugin for **TikTok MC 1.0.6 Beta, TikTok 47.9.3, Plugin API 3** on Android 10+. It reads the loaded favourites, saves originals to Downloads and can publish selected stickers to sets owned by your Telegram account. It runs on your phone. The interface is currently in Russian.
 
-## Target and evidence
+**0.2.1 is a test build.** Version 0.2.0 read the favourites successfully but rejected regional media hosts before sending any HTTP request. This update accepts HTTPS addresses from sticker models, checks public DNS addresses and restricts redirects. Try saving one original before connecting a bot. Install over the previous version and restart TikTok.
 
-The supplied APK identifies itself as com.zhiliaoapp.musically 47.9.3, mod 1.0.6 Beta (built 2026-11-22). Its Plugin.API is 3. Plugins.supported returns true. The external com.rezvorck.tiktokplugin 2.49 APK is independent. All 12 pages of the supplied guide were reviewed. Its 47.1.4 example is stale. TT2TG targets 47.9.3 and Android 10+ specifically.
+## How it works
 
-The host provides com.ss.android.ugc.aweme.ttp.plugin.Plugin, host(), onStart(Context), onStop(), activity callbacks, onScreen(Activity,String) and PluginContext. The latter exposes screen(), prefs(), addSettingsRow(String,String,Tapped), offer(String,Tapped), showWindow(String,String), progress(String,int), progressGone(), away(String,Runnable) and fetch(String). Tapped.tapped() takes no arguments. Only the compile-time surface used here is in api/. No favourites callback exists in that surface.
+The host loads a single DEX through its plugin manager. The compile-time stubs in `api/` are excluded from the package. The separate 2.49 APK is independent. There is no official favourites callback in API 3.
 
-The read-only adapter follows the references in BasicFavouriteStickerPageCell.U5, classes51.dex. X.085z.LLLLZI() returns a repository implementing X.0DNN. getFavouriteStickersFlow(), X.03i7.getValue() and X.0E3z.LIZ() expose its current list. It keeps first-seen order, identifies entries by StickerBase.id or a digest of a non-query image URI and reads StickerItem.currentImage().urlList, with stickerBase.image as fallback. currentThumbnail is only for display. It never uses a chat, a captured screen or a thumbnail as the exported file. Actual CDN access and the exact list returned at runtime remain unverified. The repository has separate refresh and loadMore methods. The plugin never forces those calls. Open and scroll favourites in TikTok first. A future host API could expose paged favourites with stable IDs and original media streams.
+The adapter follows `BasicFavouriteStickerPageCell.U5` in the target APK. It reads `getFavouriteStickersFlow()` via `X.085z.LLLLZI()`, unwraps the current value and preserves first-seen order. It uses `StickerBase.id` or a digest of a stable image URI. It reads originals from `currentImage()` with a base image fallback. Thumbnails are display-only. Open and scroll favourites first. TT2TG never forces pagination or sends stickers to a chat.
+
+An exact URL lookup in TikTok's encoded Fresco cache precedes a network request. The downloader accepts standard HTTPS port 443, checks DNS results, limits each file to 16 MiB and follows up to three redirects to the original host or recognised CDNs. The local report summarises image dimensions, HTTP status, cache hits, formats, byte counts and failure categories. It excludes URLs, user identifiers, exception messages and bot tokens.
 
 ### Source comparison
 
@@ -25,22 +29,19 @@ Use PowerShell 7 on Windows and JDK 21 via JAVA_HOME or a local .tools/jdk-21* d
 
 ```powershell
 ./build.ps1 -Test
+./build.ps1 -LiveTest
 ./checks/webm.ps1 -FFmpeg ffmpeg
 ```
 
-The second command is optional and requires a desktop FFmpeg with libvpx. It checks the Java WebM writer independently of Android. The ZIP contains three root entries. Host unpack limits are 64 entries, 64 KiB for manifest, 16 MiB for DEX and 1 MiB for icon.
+The first command runs offline tests after dependency setup. The optional second command also downloads and decodes the published project icon using Windows network settings. The optional third command checks the Java WebM writer using desktop FFmpeg with libvpx. The ZIP contains three root entries. Host unpack limits are 64 entries, 64 KiB for manifest, 16 MiB for DEX and 1 MiB for icon.
 
 | Evidence | Status |
 | --- | --- |
-| Real device | User confirmed 0.1.0 installed, opened and listed 49 unique entries, with no working previews. No ADB device for 0.2.0. No live bot messages or publications. |
-| Local checks | DEX inspection, package build, 1,500 synthetic IDs with repeated rows, original/preview separation, URL policy, media signatures, code expiry and private sender matching, mocked request fields, per-set history, manual deletion and pending reconciliation. Independent libvpx decode of 10 generated VP9 frames preserved alpha. |
-| Needs a phone | Update from 0.1.0, settings lifetime, actual favourites and CDN, MediaStore, Android rendering, memory use, VP9 encoder, Keystore, Telegram binding and real pack creation and updates. |
-| Limits | Loaded pages only. No chat hooks, arbitrary APK support, silent restore, automatic destructive sync, per-item emoji editor or ZIP export. Preview grid uses stills. Long press uses Android ImageDecoder. Format filters cover classified media only. |
+| Device | Version 0.2.0 installed, opened and read real StickerItem records. Its domain filter prevented media requests. |
+| Automated | 49 pairs of signed links on a simulated regional CDN, 1,500 synthetic IDs with duplicates, redirects, privacy checks, real HTTPS transfer and desktop PNG decoding, bot request mocks and per-set history. Independent libvpx decoding preserved the alpha mask in 10 VP9 frames. |
+| Pending on Android | Regional sticker downloads in 0.2.1, MediaStore, animation encoding, Keystore, Telegram binding and real pack creation and updates. |
+| Limits | Only loaded pages. Grid shows still previews. Format filters cover classified media only. No automatic destructive sync. |
 
-Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–3000 ms are skipped for publication. Original download is independent. Downloads require recognised signatures, an allowed HTTPS host and at most 16 MiB each. Up to three redirects are checked individually.
-
-Version 0.2.0 tries the host's encoded Fresco disk cache first for each supplied HTTPS URL, using the request key factory and normal/small stores identified in the 47.9.3 DEX. It never enumerates files. Unlisted domains are eligible for local cache lookup only. Cache misses use the Android HTTPS client for allowed domains. An unavailable thumbnail falls back to original bytes. The local report covers model counts and declared dimensions, unique preview outcomes, cache and HTTP activity, recognised types, byte counts and fixed error categories. It excludes URLs, exception messages and user identifiers. HTTP tests use simulated responses. The cause on the reported phone remains undetermined until runtime diagnostics are available.
+Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–3000 ms are skipped for publication. Original download is independent.
 
 Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages. After process loss, reopen the collection and choose new items again. Recovery relies on Telegram file_unique_id and locally saved mappings. An uncertain addition can require manual reconciliation. Keep a dedicated bot and avoid concurrent edits.
-
-The previous implementation is preserved locally in legacy/mini-app at 2a1317f.

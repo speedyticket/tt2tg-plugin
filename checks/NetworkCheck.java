@@ -24,7 +24,57 @@ final class NetworkCheck {
         public String getHeaderField(String key){return "Location".equals(key)?redirect:null;}
         public InputStream getInputStream(){return new ByteArrayInputStream(body);}
     }
+    // Snapshot with one signed URL per model, outside every historical CDN suffix.
+    static final class RegionalItem {
+        public Check.Base stickerBase=new Check.Base();
+        RegionalItem(long id){stickerBase.id=id;}
+        public Check.Image currentImage(){return image("original");}
+        public Check.Image currentThumbnail(){return image("thumb");}
+        private Check.Image image(String role){
+            Check.Image image=new Check.Image(role);
+            image.urlList=Collections.singletonList("https://images.region.example/"+role+"/"+stickerBase.id+"?sig=private%2Bvalue");
+            return image;
+        }
+    }
+
+    static void regionalSnapshot()throws Exception{
+        List<RegionalItem> items=new ArrayList<>();
+        for(int i=1;i<=49;i++)items.add(new RegionalItem(i));
+        Report report=new Report();
+        List<Favourites> rows=Favourites.parse(items,report);
+        assert rows.size()==49;
+        List<String> hits=new ArrayList<>();
+        Media.Connect fake=u->{
+            hits.add(u.toExternalForm());
+            try{return new Reply(u,200,null,"GIF89a");}
+            catch(Exception e){throw new IOException();}
+        };
+        for(Favourites row:rows){
+            for(List<String> media:Arrays.asList(row.previews,row.urls)){
+                assert media.size()==1;
+                String kind=Media.load(media,report,"Региональный CDN",Media::type,fake);
+                assert kind.equals("gif") && hits.get(hits.size()-1).equals(media.get(0));
+            }
+        }
+        assert hits.size()==98;
+        assert hits.get(0).endsWith("/thumb/1?sig=private%2Bvalue");
+        assert hits.get(97).endsWith("/original/49?sig=private%2Bvalue");
+        String text=report.summary(49);
+        assert text.contains("HTTP 200 × 98") && !text.contains("private") && !text.contains("region.example");
+        System.out.println("OK: 49 model pairs, 98 signed requests to simulated regional CDN");
+    }
+
     static void run()throws Exception{
+        regionalSnapshot();
+        for(String invalid:new String[]{"https://localhost/","https://127.0.0.1/","https://[::1]/",
+            "https://foo.local/","https://127.1/","https://example.com:8443/","https://user@site.org/",
+            "https://site.org/\\bad","https://example.com/\r\nX","file:///tmp/no","http://example.org/a"})
+            assert !Favourites.safe(invalid);
+        for(String ip:new String[]{"127.0.0.1","0.0.0.0","10.0.0.1","172.16.0.1","192.168.3.4",
+                "169.254.169.254","100.64.1.1","::1","fc00::1","fe80::1","::ffff:127.0.0.1"})
+            assert !StickerEndpoint.isPublic(InetAddress.getByName(ip));
+        assert StickerEndpoint.isPublic(InetAddress.getByName("1.1.1.1"));
+        assert StickerEndpoint.isPublic(InetAddress.getByName("2606:4700:4700::1111"));
         String base="https://p16.tiktokcdn.com:443/";
         String url=base+"hidden?signature=private_value";
         assert Favourites.normalize("//p16.tiktokcdn.com:443/").equals(base);

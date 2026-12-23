@@ -354,7 +354,7 @@ final class Panel {
     void settings(){
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Очистить кэш превью","Сбросить историю","Отключить и удалить данные"};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.2.0":prefs.getString("profile","")+
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.2.1":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){

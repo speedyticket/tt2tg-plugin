@@ -73,7 +73,7 @@ final class Favourites {
             Object width=image.getClass().getField("width").get(image);
             Object height=image.getClass().getField("height").get(image);
             if(width instanceof Integer && height instanceof Integer)
-                report.count(label+" · модель "+width+"×"+height);
+                report.dimensions(label,(Integer)width,(Integer)height);
         }catch(NoSuchFieldException ignored){}
         Object list=image.getClass().getField("urlList").get(image);
         if(list instanceof List)for(Object item:(List<?>)list){
@@ -94,7 +94,8 @@ final class Favourites {
 
     private static void add(List<String> result,String raw,Report report,String label){
         String url=normalize(raw);
-        if(!safe(url)){report.count(label+" · "+rejection(url));if(!cacheOnly(url))return;}
+        try{StickerEndpoint.parse(url);}
+        catch(Report.Failure reason){report.count(label+" · "+reason.reason);return;}
         if(!raw.equals(url))report.count("Нормализация адреса");
         if(!result.contains(url))result.add(url);
     }
@@ -106,33 +107,8 @@ final class Favourites {
         return url;
     }
 
-    static String rejection(String url){
-        try {
-            URL u=new URL(url);
-            if(!u.getProtocol().equals("https"))return "не HTTPS";
-            if(u.getPort()!=-1 && u.getPort()!=443)return "порт";
-            return "домен вне списка или неверный адрес";
-        }catch(Exception e){return "неполный адрес";}
-    }
-
-    static boolean cacheOnly(String url){
-        try{
-            URL u=new URL(url);
-            return "https".equals(u.getProtocol()) && u.getUserInfo()==null &&
-                !url.contains("\\\\") && !u.getHost().isEmpty();
-        }catch(Exception e){return false;}
-    }
-    static boolean safe(String url) {
-        try {
-            URL u=new URL(url);
-            if (!u.getProtocol().equals("https") || u.getUserInfo()!=null || (u.getPort()!=-1 && u.getPort()!=443) || url.contains("\\")) return false;
-            String h=u.getHost().toLowerCase(Locale.ROOT);
-            if (!h.matches("[a-z0-9.-]+")) return false;
-            for(String suffix:new String[]{".tiktokcdn.com",".tiktokcdn-us.com",".tiktokcdn-eu.com",
-                ".tiktokv.com",".tiktokv.eu",".tiktokv.us",".byteintl.com",".tiktok.com",".byteoversea.com",".ibytedtos.com",".muscdn.com",
-                ".giphy.com",".tenor.com",".byteimg.com",".tiktokcdn-in.com"})
-                if(h.endsWith(suffix)) return true;
-        } catch(Exception ignored) {}
-        return false;
+    static boolean safe(String url){
+        try{StickerEndpoint.parse(url);return true;}
+        catch(Report.Failure e){return false;}
     }
 }

@@ -39,7 +39,7 @@ final class Media {
     }
 
     static <T> T load(List<String> urls,Report report,String label,Decode<T> decode)throws IOException{
-        return load(urls,report,label,decode,url->(HttpsURLConnection)url.openConnection());
+        return load(urls,report,label,decode,StickerEndpoint::open);
     }
 
     static <T> T load(List<String> urls,Report report,String label,Decode<T> decode,Connect connection)throws IOException{
@@ -47,7 +47,8 @@ final class Media {
         if(urls.isEmpty())report.count(label+" · "+last);
         for(String url:urls){
             if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            if(report.cache!=null && Favourites.cacheOnly(url)){
+            if(!Favourites.safe(url)){last="Недопустимый адрес стикера";report.count(last);continue;}
+            if(report.cache!=null){
                 try{
                     byte[] cached=report.cache.get(url);
                     if(cached==null)report.count("Кэш · нет записи");
@@ -60,7 +61,6 @@ final class Media {
                     }
                 }catch(Exception|LinkageError e){report.count("Кэш · "+Report.reason(e));}
             }
-            if(!Favourites.safe(url)){last=Favourites.rejection(url);continue;}
             try{
                 byte[] data=fetch(url,report,label,connection);
                 try{return decode.apply(data);}
@@ -76,10 +76,13 @@ final class Media {
     private static byte[] fetch(String address,Report report,String label,Connect connection)throws IOException{
         if(System.currentTimeMillis()<report.resumeAt)throw new Report.Failure("Пауза после HTTP 429");
         Set<String> seen=new HashSet<>();
+        URL source=StickerEndpoint.parse(address);
         for(int hops=0;hops<=3;hops++){
-            if(!Favourites.safe(address))throw new Report.Failure("Недопустимый адрес перенаправления");
+            URL u=StickerEndpoint.parse(address);
+            if(hops>0 && !StickerEndpoint.redirectAllowed(source,u))
+                throw new Report.Failure("Недопустимый адрес перенаправления");
             if(!seen.add(address))throw new Report.Failure("Цикл перенаправлений");
-            URL u=new URL(address);
+            report.count(label+" · попытка HTTPS");
             HttpsURLConnection c=connection.open(u);
             try {
                 c.setUseCaches(false);c.setInstanceFollowRedirects(false);
@@ -94,6 +97,7 @@ final class Media {
                     report.count(label+" · HTTP "+status);
                     String loc=c.getHeaderField("Location");
                     if(loc==null)throw new Report.Failure("Нет Location");
+                    if(loc.indexOf('\\')>=0)throw new Report.Failure("Недопустимый адрес перенаправления");
                     address=new URL(u,loc).toString();continue;
                 }
                 if(status!=200)throw new Report.Failure("HTTP "+status);

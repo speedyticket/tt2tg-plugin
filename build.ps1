@@ -1,4 +1,5 @@
-param([switch]$Test)
+param([switch]$Test,[switch]$LiveTest)
+if ($LiveTest) { $Test = $true }
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force .tools | Out-Null
@@ -38,6 +39,9 @@ if ($Test) {
     $cp = "$b/app;$b/api;.tools/json.jar;$platform"
     Invoke-JdkTool javac (@('-encoding','UTF-8','-cp',$cp,'-d',"$b/test") + (Get-ChildItem checks/*.java).FullName)
     Invoke-JdkTool java @('-ea','-cp',"$b/test;$cp",'dev.tt2tg.Check')
+    if ($LiveTest) {
+        Invoke-JdkTool java @('-Djava.net.useSystemProxies=true','-Dstderr.encoding=UTF-8','-ea','-cp',"$b/test;$cp",'dev.tt2tg.LiveMedia')
+    }
 }
 Invoke-JdkTool java (@('-cp','.tools/d8.jar','com.android.tools.r8.D8','--release','--min-api','29','--lib',$platform,'--classpath',"$b/api",'--output',"$b/dex") + (Get-ChildItem "$b/app" -Recurse -Filter *.class | Sort-Object FullName).FullName)
 if ((Get-ChildItem "$b/dex" -Filter *.dex).Count -ne 1) {throw 'Expected one dex'}
