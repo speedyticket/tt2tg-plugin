@@ -1,6 +1,6 @@
 # TT2TG for Android
 
-TT2TG 0.1.0 is a **device-test build** of a TikTok MC user plugin. It reads the loaded favourites snapshot, saves original files to Downloads and can send selected stickers to a personal Telegram bot. No service, browser login, APK replacement or separate companion app is required by the design.
+TT2TG 0.2.0 is a **device-test build** of a TikTok MC user plugin. It reads the loaded favourites snapshot, saves original files to Downloads and can send selected stickers to a personal Telegram bot. No service, browser login, APK replacement or separate companion app is required by the design.
 
 [Установка, BotFather и проверка на телефоне](GUIDE.ru.md)
 
@@ -32,12 +32,14 @@ The second command is optional and requires a desktop FFmpeg with libvpx. It che
 
 | Evidence | Status |
 | --- | --- |
-| Real device | No ADB device available. No live TikTok reads, bot messages or publications performed. |
+| Real device | User confirmed 0.1.0 installed, opened and listed 49 unique entries, with no working previews. No ADB device for 0.2.0. No live bot messages or publications. |
 | Local checks | DEX inspection, package build, 1,500 synthetic IDs with repeated rows, original/preview separation, URL policy, media signatures, code expiry and private sender matching, mocked request fields, per-set history, manual deletion and pending reconciliation. Independent libvpx decode of 10 generated VP9 frames preserved alpha. |
-| Needs a phone | Installation, settings lifetime, actual favourites and CDN, MediaStore, Android rendering, memory use, VP9 encoder, Keystore, Telegram binding and real pack creation and updates. |
+| Needs a phone | Update from 0.1.0, settings lifetime, actual favourites and CDN, MediaStore, Android rendering, memory use, VP9 encoder, Keystore, Telegram binding and real pack creation and updates. |
 | Limits | Loaded pages only. No chat hooks, arbitrary APK support, silent restore, automatic destructive sync, per-item emoji editor or ZIP export. Preview grid uses stills. Long press uses Android ImageDecoder. Format filters cover classified media only. |
 
-Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–3000 ms are skipped for publication. Original download is independent. Downloads require recognised signatures, an allowed HTTPS host, no redirects and at most 16 MiB each.
+Static PNG, JPEG and WebP use aspect-preserving Android WebP conversion up to 512 KiB. Experimental short GIF, animated WebP and MP4 conversion uses MediaCodec twice for VP9 colour and mask, then muxes WebM BlockAdditional alpha. The two streams need flexible YUV input, compatible frame timestamps and a functioning VP9 encoder. The plugin tests decreasing rates against 256 KiB. APNG, WebM input, oversized frames, unsupported codecs and clips outside 67–3000 ms are skipped for publication. Original download is independent. Downloads require recognised signatures, an allowed HTTPS host and at most 16 MiB each. Up to three redirects are checked individually.
+
+Version 0.2.0 tries the host's encoded Fresco disk cache first for each supplied HTTPS URL, using the request key factory and normal/small stores identified in the 47.9.3 DEX. It never enumerates files. Unlisted domains are eligible for local cache lookup only. Cache misses use the Android HTTPS client for allowed domains. An unavailable thumbnail falls back to original bytes. The local report covers model counts and declared dimensions, unique preview outcomes, cache and HTTP activity, recognised types, byte counts and fixed error categories. It excludes URLs, exception messages and user identifiers. HTTP tests use simulated responses. The cause on the reported phone remains undetermined until runtime diagnostics are available.
 
 Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages. After process loss, reopen the collection and choose new items again. Recovery relies on Telegram file_unique_id and locally saved mappings. An uncertain addition can require manual reconciliation. Keep a dedicated bot and avoid concurrent edits.
 

@@ -23,31 +23,125 @@ final class Media {
         try(InputStream in=input; ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[16384];
             for(int n;(n=in.read(buf))!=-1;){
-                if(Thread.currentThread().isInterrupted() || out.size()+n>limit) throw new IOException();
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                if(out.size()+n>limit)throw new Report.Failure("Превышен размер файла");
                 out.write(buf,0,n);
             }
             return out.toByteArray();
         }
     }
 
-    static byte[] download(List<String> urls) throws IOException {
+    interface Connect {HttpsURLConnection open(URL url)throws IOException;}
+    interface Decode<T> {T apply(byte[] data)throws Exception;}
+
+    static byte[] download(Favourites item,Report report)throws IOException {
+        return load(item.urls,report,"Оригинал",b->b);
+    }
+
+    static <T> T load(List<String> urls,Report report,String label,Decode<T> decode)throws IOException{
+        return load(urls,report,label,decode,url->(HttpsURLConnection)url.openConnection());
+    }
+
+    static <T> T load(List<String> urls,Report report,String label,Decode<T> decode,Connect connection)throws IOException{
+        String last="Нет подходящих HTTPS-ссылок";
+        if(urls.isEmpty())report.count(label+" · "+last);
         for(String url:urls){
-            if(Thread.currentThread().isInterrupted()) break;
-            if(!Favourites.safe(url)) continue;
-            try {
-                HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
-                c.setUseCaches(false); c.setInstanceFollowRedirects(false);
-                c.setConnectTimeout(8000); c.setReadTimeout(12000);
-                try {
-                    int status=c.getResponseCode();
-                    if(status==429) break;
-                    if(status!=200) continue;
-                    byte[] data=read(c.getInputStream(),16<<20);
-                    if(!type(data).isEmpty()) return data;
-                } finally { c.disconnect(); }
-            } catch(IOException ignored){}
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            if(report.cache!=null && Favourites.cacheOnly(url)){
+                try{
+                    byte[] cached=report.cache.get(url);
+                    if(cached==null)report.count("Кэш · нет записи");
+                    else{
+                        report.payload(label,0,cached);
+                        if(!type(cached).isEmpty()){
+                            T value=decode.apply(cached);
+                            report.count(label+" · из кэша");return value;
+                        }
+                    }
+                }catch(Exception|LinkageError e){report.count("Кэш · "+Report.reason(e));}
+            }
+            if(!Favourites.safe(url)){last=Favourites.rejection(url);continue;}
+            try{
+                byte[] data=fetch(url,report,label,connection);
+                try{return decode.apply(data);}
+                catch(Exception e){throw new Report.Failure("Декодер · "+type(data)+" · "+Report.reason(e));}
+            }catch(Exception e){
+                last=Report.reason(e);report.count(label+" · "+last);
+                if(last.equals("HTTP 429") || e instanceof InterruptedIOException && !(e instanceof SocketTimeoutException))break;
+            }
         }
-        throw new IOException();
+        throw new Report.Failure(last);
+    }
+
+    private static byte[] fetch(String address,Report report,String label,Connect connection)throws IOException{
+        if(System.currentTimeMillis()<report.resumeAt)throw new Report.Failure("Пауза после HTTP 429");
+        Set<String> seen=new HashSet<>();
+        for(int hops=0;hops<=3;hops++){
+            if(!Favourites.safe(address))throw new Report.Failure("Недопустимый адрес перенаправления");
+            if(!seen.add(address))throw new Report.Failure("Цикл перенаправлений");
+            URL u=new URL(address);
+            HttpsURLConnection c=connection.open(u);
+            try {
+                c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(8000);c.setReadTimeout(12000);
+                c.setRequestProperty("Accept","image/webp,image/png,image/*,video/*;q=0.9,*/*;q=0.5");
+                int status=c.getResponseCode();
+                if(status==429){
+                    int seconds=c.getHeaderFieldInt("Retry-After",60);
+                    report.resumeAt=System.currentTimeMillis()+1000L*Math.max(1,seconds);
+                }
+                if(status==301||status==302||status==303||status==307||status==308){
+                    report.count(label+" · HTTP "+status);
+                    String loc=c.getHeaderField("Location");
+                    if(loc==null)throw new Report.Failure("Нет Location");
+                    address=new URL(u,loc).toString();continue;
+                }
+                if(status!=200)throw new Report.Failure("HTTP "+status);
+                report.count(label+" · HTTP 200");
+                if(c.getContentLength()>16<<20)throw new Report.Failure("Файл больше 16 МиБ");
+                byte[] data=read(c.getInputStream(),16<<20);
+                report.payload(label,status,data);
+                if(type(data).isEmpty())throw new Report.Failure("Формат не распознан");
+                return data;
+            }finally{c.disconnect();}
+        }
+        throw new Report.Failure("Лимит перенаправлений");
+    }
+
+    static Bitmap tile(byte[] data)throws Exception{
+        if(type(data).equals("mp4") || type(data).equals("webm")){
+            try(MediaMetadataRetrieverCompat video=new MediaMetadataRetrieverCompat(data)){
+                return video.first();
+            }
+        }
+        try{
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data)),
+                (decoder,info,source)->{
+                    int max=Math.max(info.getSize().getWidth(),info.getSize().getHeight());
+                    decoder.setTargetSampleSize(Math.max(1,(max+223)/224));
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+        }catch(Exception e){return bitmap(data,128);}
+    }
+    private static final class MediaMetadataRetrieverCompat implements AutoCloseable {
+        final android.media.MediaMetadataRetriever video=new android.media.MediaMetadataRetriever();
+        final byte[] bytes;
+        MediaMetadataRetrieverCompat(byte[] bytes){this.bytes=bytes;}
+        Bitmap first()throws Exception{
+            video.setDataSource(new android.media.MediaDataSource(){
+                public long getSize(){return bytes.length;}
+                public void close(){}
+                public int readAt(long pos,byte[] buf,int off,int len){
+                    if(pos<0||pos>=bytes.length)return -1;
+                    int n=Math.min(len,bytes.length-(int)pos);
+                    System.arraycopy(bytes,(int)pos,buf,off,n);return n;
+                }
+            });
+            Bitmap frame=video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,320);
+            if(frame==null)throw new Report.Failure("Нет видеокадра");
+            return frame;
+        }
+        public void close()throws IOException{video.release();}
     }
 
     static boolean at(byte[] b,int offset,String magic) {
@@ -134,6 +228,6 @@ final class Media {
             v.clear(); v.put("is_pending",0);
             if(resolver.update(uri,v,null,null)!=1) throw new IOException();
             return uri;
-        } catch(Exception e){resolver.delete(uri,null,null);throw new IOException();}
+        } catch(Exception e){resolver.delete(uri,null,null);throw new Report.Failure("MediaStore · "+Report.reason(e));}
     }
 }

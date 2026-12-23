@@ -37,6 +37,7 @@ public class Check {
         return result;
     }
     public static void main(String[] args)throws Exception{
+        NetworkCheck.run();
         List<Item> input=new ArrayList<>();
         for(long i=1;i<=1500;i++){Item item=new Item();item.stickerBase.id=i;input.add(item);input.add(item);}
         List<Favourites> rows=Favourites.parse(input);
