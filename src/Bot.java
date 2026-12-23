@@ -9,9 +9,39 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
 class Bot {
+    enum Issue { OTHER, MISSING, OCCUPIED, ADDRESS }
     static final class Problem extends IOException {
         final int code;
-        Problem(int code,String message){super(message);this.code=code;}
+        final Issue issue;
+        Problem(int code,String message){this(code,message,Issue.OTHER);}
+        Problem(int code,String message,Issue issue){super(message);this.code=code;this.issue=issue;}
+    }
+
+    // Only known categories may reach the UI or the diagnostic log.
+    static Problem badRequest(String method,String detail){
+        String tag=detail.replaceAll("[ _-]+","_");
+        if(method.equals("createNewStickerSet")){
+            if(tag.contains("OCCUPIED")||tag.contains("ALREADY_TAKEN")||tag.contains("ALREADY_IN_USE"))
+                return new Problem(400,"Telegram не разрешил использовать этот адрес",Issue.OCCUPIED);
+            if(tag.contains("SHORT_NAME")||tag.contains("STICKERSET_NAME")||tag.contains("STICKER_SET_NAME"))
+                return new Problem(400,"Telegram отклонил короткое имя. Проверьте адрес и суффикс бота",Issue.ADDRESS);
+            if(tag.contains("TITLE"))return new Problem(400,"Telegram отклонил название набора. Укажите от 1 до 64 символов");
+        }
+        if(tag.contains("STICKERSET_INVALID")||tag.contains("STICKER_SET_NOT_FOUND")||tag.contains("STICKERSET_NOT_FOUND"))
+            return new Problem(400,"Telegram не нашёл набор",Issue.MISSING);
+        if(tag.contains("EMOJI"))return new Problem(400,"Проверьте эмодзи. Попробуйте один обычный эмодзи");
+        if(tag.contains("USER_ID")||tag.contains("PEER_ID")||tag.contains("USER_NOT_FOUND"))
+            return new Problem(400,"Проверьте владельца и запустите бота в Telegram");
+        if(tag.contains("OWNER")||tag.contains("FORBIDDEN")||tag.contains("RIGHTS"))
+            return new Problem(400,"У бота нет прав на этот набор");
+        if(tag.contains("FULL"))return new Problem(400,"Набор заполнен");
+        if(tag.contains("DIMENSIONS"))return new Problem(400,"Telegram отклонил размеры стикера");
+        if(tag.contains("TOO_BIG")||tag.contains("TOO_LARGE")||tag.contains("VIDEO_BIG"))
+            return new Problem(400,"Превышен размер файла стикера");
+        if(tag.contains("VIDEO")||tag.contains("WEBM"))return new Problem(400,"Telegram отклонил видео WebM");
+        if(tag.contains("FILE")||tag.contains("FORMAT")||tag.contains("PNG")||tag.contains("WEBP")||tag.contains("INPUTSTICKER"))
+            return new Problem(400,"Telegram отклонил файл или формат стикера");
+        return new Problem(400,"Telegram отклонил запрос · код 400");
     }
     private final String secret;
     long blockedUntil;
@@ -166,12 +196,7 @@ class Bot {
             if(error==403) message="Нет доступа. Проверьте владельца набора и блокировку бота";
             if(error==409) message="Бота использует другой клиент. Создайте отдельного бота";
             if(error>=500)message="Сервис Telegram временно недоступен";
-            if(error==400){
-                message="Проверьте набор, имя и эмодзи";
-                if(detail.contains("OCCUPIED") || detail.contains("ALREADY TAKEN")) message="Короткое имя занято";
-                if(detail.contains("STICKERSET_INVALID") || detail.contains("NOT FOUND")) message="Набор не найден или удалён";
-                if(detail.contains("FULL")) message="Набор заполнен";
-            }
+            if(error==400)throw badRequest(method,detail);
             if(error==429){
                 JSONObject p=reply.optJSONObject("parameters");
                 int sec=Math.max(1,p==null?60:p.optInt("retry_after",60));
@@ -181,7 +206,7 @@ class Bot {
             throw new Problem(error,message);
         } catch(Problem e){
             result=e.getMessage();
-            throw new Problem(e.code,method+" · "+result);
+            throw new Problem(e.code,method+" · "+result,e.issue);
         }catch(Exception e){
             exception=e.getClass().getSimpleName();
             result=e instanceof JSONException?"Неверный ответ JSON":Report.reason(e);
@@ -195,6 +220,10 @@ class Bot {
     }
     JSONObject info(String method)throws Exception{return (JSONObject)request(method,args(),null);}
     JSONObject get(String name)throws Exception{return (JSONObject)request("getStickerSet",args("name",name),null);}
+    void deleteSet(String name)throws Exception{
+        if(!Boolean.TRUE.equals(request("deleteStickerSet",args("name",name),null)))
+            throw new Problem(0,"Telegram не подтвердил удаление");
+    }
     JSONObject upload(long owner,byte[] data)throws Exception {
         return (JSONObject)request("uploadStickerFile",args("user_id",owner,
             "sticker_format",Media.type(data).equals("webm")?"video":"static"),data);

@@ -20,6 +20,7 @@ final class PackExport {
     private final int selected;
     private int before=-1,after=-1,uploads,accepted,created;
     private boolean uncertain;
+    Bot.Problem creationFailure;
     private final boolean review;
     private String error="";
 
@@ -101,6 +102,7 @@ final class PackExport {
             else{created++;note(index,"createNewStickerSet · true");}
         }catch(Bot.Problem e){
             if(e.code>=400&&e.code<500&&e.code!=408){
+                if(title!=null)creationFailure=e;
                 history.data.remove("pending");uncertain=false;
                 store.save(title!=null);
                 throw e;
@@ -152,6 +154,8 @@ final class PackExport {
     private static String number(int n){return n<0?"нет данных":String.valueOf(n);}
     String summary(){
         int n=present(added);
+        if(creationFailure!=null)return "Набор не создан. "+creationFailure.getMessage()+
+            "\nВыбор сохранён · "+selected+".";
         String result=n>0?"Состав подтверждён Telegram. Добавлено "+n+".":"";
         if(unresolved()>0)result+="\nНе подтверждено "+unresolved()+". Проверьте набор.";
         if(after>=0&&before>=0)result+="\nВ наборе было "+before+", теперь "+after+".";

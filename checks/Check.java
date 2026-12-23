@@ -40,6 +40,7 @@ public class Check {
         NetworkCheck.run();
         BotCheck.run();
         ExportCheck.run();
+        PackCheck.run();
         CacheCheck.run();
         List<Item> input=new ArrayList<>();
         for(long i=1;i<=1500;i++){Item item=new Item();item.stickerBase.id=i;input.add(item);input.add(item);}
