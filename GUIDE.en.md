@@ -1,4 +1,4 @@
-**English** · [Русский](GUIDE.ru.md) · [Project overview](README.md)
+**English** · [Русский](GUIDE.ru.md) · [Project overview](README.en.md)
 
 # TT2TG on your phone
 
