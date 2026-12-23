@@ -6,6 +6,16 @@ TT2TG is an Android plugin for moving your favourite TikTok MC stickers to Teleg
 
 **[Download TT2TG.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG.mtp)** · [User guide](GUIDE.en.md) · [All releases](https://github.com/speedyticket/tt2tg-plugin/releases)
 
+## Features
+
+- Save original sticker files to your device.
+- Preserve animation and transparency.
+- Create Telegram sticker packs and add to existing ones.
+- Select multiple stickers at once and automatically skip duplicates.
+- Manage multiple packs.
+
+TT2TG runs directly on your phone. You don’t need a computer or a server of your own.
+
 ## Install and get started
 
 Requires Android 10 or later and TikTok MC 1.0.6 Beta based on TikTok 47.9.3 with Plugin API 3. The official TikTok app cannot load this plugin. The plugin interface is in Russian.
