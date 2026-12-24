@@ -5,7 +5,6 @@ import android.graphics.Bitmap;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 
 // Read server media directly. The favourites cache is not evidence of pack membership.
@@ -13,7 +12,7 @@ final class ServerView {
     private final Panel p;
     private final String set;
     private final History h;
-    private static final int PAGE=9;
+
 
     ServerView(Panel p){
         this(p,p.name);
@@ -32,90 +31,14 @@ final class ServerView {
         ScrollView scroll=new ScrollView(p.a);scroll.addView(body);
         return Dark.menu(p.a).setTitle(title).setView(scroll).setNegativeButton("Закрыть",null).create();
     }
-    void show(){
-        p.task("Открываю набор…",()->{
-            Bot bot=p.bot();
-            JSONObject pack=bot.get(set);
-            JSONArray rows=pack.getJSONArray("stickers");
-            Transfer run=p.transfer(h,set);
-            run.accept(pack);
-            run.verify();
-            int video=0;
-            for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).optBoolean("is_video"))video++;
-            p.plugin.telegram.add("Набор · "+rows.length()+" · видео "+video);
-            return ()->{
-                if(p.history==h){
-                    p.selected.removeIf(f->run.finished.contains(f.id));
-                    p.verified=true;p.apply();
-                }
-                page(bot,rows,0);
-            };
-        });
-    }
+    void show(){new Editor(p,set,h).open();}
     private ImageView image(LinearLayout row,int height){
         ImageView v=new ImageView(p.a);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         row.addView(v,new LinearLayout.LayoutParams(0,p.dp(height),1));
         return v;
     }
-    private Bitmap preview(Bot bot,JSONObject item)throws Exception{
-        JSONObject thumb=item.optJSONObject("thumbnail");
-        if(thumb!=null){
-            try{return Media.tile(bot.downloadSticker(thumb.getString("file_id"),thumb.getString("file_unique_id"),true));}
-            catch(Bot.Problem e){if(e.code==429||e.code==403||e.code==401)throw e;}
-            catch(Exception ignored){/* Decode the full sticker when the preview cannot be read. */}
-        }
-        return Media.tile(bot.stickerBytes(item.getString("file_id"),item.getString("file_unique_id")));
-    }
-    private void page(Bot bot,JSONArray rows,int start){
-        LinearLayout body=p.column();
-        AlertDialog d=dialog(body,"Состав с сервера · "+rows.length());
-        AtomicBoolean open=new AtomicBoolean(true);
-        d.setOnDismissListener(x->open.set(false));
-        p.label(body,"Нажмите на стикер для увеличения.",13).setTextColor(Dark.MUTED);
-        List<Runnable> jobs=new ArrayList<>();
-        int end=Math.min(start+PAGE,rows.length());
-        for(int i=start;i<end;i+=3){
-            LinearLayout pictures=p.row(body),labels=p.row(body);
-            for(int j=i;j<i+3;j++){
-                ImageView v=image(pictures,84);
-                TextView text=p.label(labels,"",12);text.setGravity(Gravity.CENTER);
-                if(j>=end)continue;
-                int index=j;
-                JSONObject item=rows.optJSONObject(index);
-                String caption="№"+(index+1)+(item.optBoolean("is_video")?" · видео":"");
-                text.setText(caption+" …");
-                jobs.add(()->{
-                    if(!open.get()||p.closed)return;
-                    try{
-                        Bitmap tile=preview(bot,item);
-                        p.ui(()->{
-                            if(!open.get())return;
-                            v.setImageBitmap(tile);text.setText(caption);
-                            v.setOnClickListener(x->{
-                                LinearLayout large=p.column();
-                                ImageView full=image(p.row(large),260);full.setImageBitmap(tile);
-                                dialog(large,caption).show();
-                            });
-                        });
-                    }catch(Exception e){
-                        p.plugin.telegram.add("Превью набора · №"+(index+1)+" · "+Transfer.reason(e));
-                        p.ui(()->{if(open.get())text.setText(caption+" · ошибка");});
-                    }
-                });
-            }
-        }
-        LinearLayout nav=p.row(body);
-        if(start>0)p.button(nav,"Назад",()->{d.dismiss();page(bot,rows,start-PAGE);});
-        if(end<rows.length())p.button(nav,"Далее",()->{d.dismiss();page(bot,rows,end);});
-        p.button(body,"Открыть в Telegram",()->p.link(set,false));
-        p.button(body,"Скопировать ссылку",()->p.link(set,true));
-        p.button(body,"Обновить",()->{d.dismiss();show();});
-        p.button(body,"В Telegram старый состав?",this::refreshHelp);
-        d.show();
-        p.worker.execute(()->{for(Runnable job:jobs)if(open.get()&&!p.closed)job.run();else break;});
-    }
-    private void refreshHelp(){
+    void refreshHelp(){
         p.ask("Как обновить набор в Telegram",
             "Если нужные стикеры уже видны здесь, повторно отправлять их не нужно.\n\n"+
             "1. Скопируйте ссылку. Проверьте этот адрес в другом клиенте Telegram.\n\n"+

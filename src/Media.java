@@ -127,11 +127,26 @@ final class Media {
                 });
         }catch(Exception e){return bitmap(data,128);}
     }
+    static Bitmap[] frames(byte[] data,int size)throws Exception{
+        if(!"webm".equals(type(data)))return new Bitmap[]{tile(data)};
+        try(MediaMetadataRetrieverCompat reader=new MediaMetadataRetrieverCompat(data)){
+            reader.bind();
+            android.media.MediaMetadataRetriever video=reader.video;
+            long ms=Long.parseLong(video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+            Bitmap[] frames=new Bitmap[(int)Math.max(1,Math.min(16,ms/110))];
+            for(int i=0;i<frames.length;i++){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                frames[i]=video.getScaledFrameAtTime(i*ms*1000/frames.length,android.media.MediaMetadataRetriever.OPTION_CLOSEST,size,size);
+                if(frames[i]==null)throw new IOException();
+            }
+            return frames;
+        }
+    }
     private static final class MediaMetadataRetrieverCompat implements AutoCloseable {
         final android.media.MediaMetadataRetriever video=new android.media.MediaMetadataRetriever();
         final byte[] bytes;
         MediaMetadataRetrieverCompat(byte[] bytes){this.bytes=bytes;}
-        Bitmap first()throws Exception{
+        void bind()throws Exception{
             video.setDataSource(new android.media.MediaDataSource(){
                 public long getSize(){return bytes.length;}
                 public void close(){}
@@ -141,6 +156,9 @@ final class Media {
                     System.arraycopy(bytes,(int)pos,buf,off,n);return n;
                 }
             });
+        }
+        Bitmap first()throws Exception{
+            bind();
             Bitmap frame=video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,320);
             if(frame==null)throw new Report.Failure("Нет видеокадра");
             return frame;

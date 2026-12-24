@@ -10,13 +10,23 @@ final class History {
     private final Set<String> live=new LinkedHashSet<>();
     int count;
     String verification="";
-    History(JSONObject data){this.data=data;}
+    History(JSONObject data){
+        this.data=data;
+        JSONArray cached=data.optJSONArray("members");
+        if(cached!=null)for(int i=0;i<cached.length();i++)live.add(cached.optString(i));
+        count=live.size();
+    }
 
     static String identifier(JSONObject file,String key)throws Bot.Problem{
         Object value=file.opt(key);
         if(!(value instanceof String)||((String)value).trim().isEmpty())
             throw new Bot.Problem(0,"Telegram не вернул "+key);
         return (String)value;
+    }
+    void missing()throws Exception{
+        count=0;live.clear();files.clear();
+        data.put("missing",true).put("count",0);
+        data.remove("cover");data.remove("synced");data.remove("members");
     }
     void sync(String name,JSONObject pack)throws Exception{
         if(!name.equalsIgnoreCase(pack.getString("name")))
@@ -26,15 +36,18 @@ final class History {
         Map<String,String> snapshot=new LinkedHashMap<>();
         for(int i=0;i<stickers.length();i++){
             JSONObject row=stickers.getJSONObject(i);
+            if(row.has("set_name")&&!name.equalsIgnoreCase(row.optString("set_name")))
+                throw new Bot.Problem(0,"Стикер принадлежит другому набору");
             String unique=identifier(row,"file_unique_id");
             String prior=snapshot.put(identifier(row,"file_id"),unique);
             if(prior!=null&&!prior.equals(unique))throw new Bot.Problem(0,"Противоречивые идентификаторы Telegram");
         }
+        data.remove("missing");data.remove("editing");
         data.put("title",pack.getString("title")).put("count",stickers.length()).put("synced",System.currentTimeMillis());
         JSONObject cover=pack.optJSONObject("thumbnail");
         if(stickers.length()>0){
             JSONObject first=stickers.getJSONObject(0);
-            if(cover==null||first.optBoolean("is_video")||first.optBoolean("is_animated")){
+            if(cover==null){
                 JSONObject thumb=first.optJSONObject("thumbnail");
                 if(thumb!=null)cover=thumb;
                 else if(!first.optBoolean("is_video")&&!first.optBoolean("is_animated"))cover=first;
@@ -45,6 +58,7 @@ final class History {
         count=stickers.length();
         files.clear();files.putAll(snapshot);
         live.clear();live.addAll(files.values());
+        data.put("members",snapshot());
     }
     // Old id/sha pairs may have been guessed from an unrelated change in the set.
     boolean legacy(String id){return data.has("id"+id)&&!known(id);}
@@ -90,6 +104,7 @@ final class History {
         return result;
     }
     boolean present(String unique){return live.contains(unique);}
+    List<String> order(){return new ArrayList<>(live);}
     Set<String> candidates(JSONObject p)throws Exception{
         int prior=p.optInt("before",-1);
         JSONArray previous=p.optJSONArray("previous");

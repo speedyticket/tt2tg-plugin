@@ -39,6 +39,36 @@ final class Panel {
     long owner;
     History history;
     boolean verified;
+    Editor editor;
+    String linkedPack,returning;
+    final Application.ActivityLifecycleCallbacks lifecycle=new Application.ActivityLifecycleCallbacks(){
+        public void onActivityPaused(Activity activity){
+            // Also handle switching apps from the recent apps screen, without a TT2TG link.
+            if(activity!=a||closed)return;
+            if(editor!=null)editor.returning=true;
+            else returning=linkedPack==null?name:linkedPack;
+            linkedPack=null;
+        }
+        public void onActivityResumed(Activity activity){if(activity==a)grid.post(Panel.this::resumeVisible);}
+        public void onActivityCreated(Activity activity,android.os.Bundle state){}
+        public void onActivityStarted(Activity activity){}
+        public void onActivityStopped(Activity activity){}
+        public void onActivityDestroyed(Activity activity){if(activity==a)release();}
+        public void onActivitySaveInstanceState(Activity activity,android.os.Bundle state){}
+    };
+
+    void resumeVisible(){
+        if(closed||busy)return;
+        if(editor!=null){editor.resumeVisible();return;}
+        if(returning==null||!dialog.getWindow().getDecorView().hasWindowFocus())return;
+        String key=returning;returning=null;
+        if(!connected()||!sets.has(key)||sets.optJSONObject(key).has("creation"))return;
+        if(key.equals(name))sync(false);
+        else task("Обновляю набор…",()->{
+            transfer(new History(sets.getJSONObject(key)),key).recover();
+            return ()->status.setText("Набор обновлён");
+        });
+    }
 
     Panel(Main plugin,Activity a,SharedPreferences prefs){
         this.plugin=plugin;this.a=a;this.prefs=prefs;
@@ -103,7 +133,12 @@ final class Panel {
         cancel=button(actions,"Стоп",()->{});
         cancel.setOnClickListener(v->{stop=true;status.setText("Завершаю текущую операцию…");});
         cancel.setVisibility(View.GONE);
-        dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
+        dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar){
+            public void onWindowFocusChanged(boolean focus){
+                super.onWindowFocusChanged(focus);
+                if(focus)grid.post(Panel.this::resumeVisible);
+            }
+        };
         dialog.setContentView(root);
         Window window=dialog.getWindow();
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BLACK));
@@ -127,6 +162,7 @@ final class Panel {
         dialog.show();
         dialog.getWindow().setLayout(-1,-1);
         session();
+        a.registerActivityLifecycleCallbacks(lifecycle);
         watchNetwork();refresh();
     }
     void close(){
@@ -135,6 +171,8 @@ final class Panel {
     }
     void release(){
         if(closed)return;
+        a.unregisterActivityLifecycleCallbacks(lifecycle);
+        if(editor!=null)editor.window.dismiss();
         closed=stop=true;worker.shutdownNow();classifier.shutdownNow();gallery.close();
         if(listener!=null)try{network.unregisterNetworkCallback(listener);}catch(RuntimeException ignored){}
         plugin.release(this);
@@ -195,7 +233,10 @@ final class Panel {
             }
         });
     }
-    void finish(){busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");mark();}
+    void finish(){
+        busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");mark();
+        if(returning!=null||editor!=null&&editor.returning)grid.post(this::resumeVisible);
+    }
     void refresh(){
         task("Читаю избранное…",()->{
             Report snapshot=new Report();snapshot.resumeAt=report.resumeAt;
@@ -238,8 +279,10 @@ final class Panel {
         count.setText(head);
         boolean resume=history!=null&&Transfer.unfinished(history.data);
         target.setText(history==null?"Мои наборы · Выбрать":history.data.optString("title",name)+"  ·  "+
-            (history.data.has("creation")?"Создание":history.data.optString("count","—")+" / 120"));
-        send.setText(resume?"Продолжить экспорт":(history==null?"Создать набор":"Добавить")+
+            (history.data.has("missing")?"Не найден":history.data.has("creation")?"Создание":history.data.optString("count","—")+" / 120"));
+        boolean deleting=filter.equals("В наборе");
+        style(send,deleting?0xffba203e:PINK,dp(13));
+        send.setText(deleting?"Удалить из набора":resume?"Продолжить экспорт":(history==null?"Создать набор":"Добавить")+
             (selected.isEmpty()?"":" · "+selected.size()));
         toggle.setText(selected.isEmpty()?"Выбрать все":"Снять");
         for(Map.Entry<String,Button> chip:chips.entrySet()){
@@ -258,13 +301,15 @@ final class Panel {
                 (filter.equals("В наборе")&&known&&!history.removed(f.id)) ||
                 filter.equals(formats.get(f.id)))shown.add(f);
         }
+        if(filter.equals("В наборе"))selected.retainAll(shown);
         mark();
         if(pos>0&&pos<shown.size())grid.setSelectionFromTop(pos,top);
     }
     void selectFilter(String title){
+        if(!title.equals(filter)&&(filter.equals("В наборе")||title.equals("В наборе")))selected.clear();
         if(title.equals("В наборе")||title.equals("Новые")){
             if(name.isEmpty()){packs();return;}
-            if(!verified||System.currentTimeMillis()-history.data.optLong("synced")>60000){filter=title;sync(false);return;}
+            if(!verified||System.currentTimeMillis()-history.data.optLong("synced")>60000){filter=title;apply();sync(false);return;}
         }
         filter=title;apply();
         int scan=++scanId;
@@ -330,6 +375,7 @@ final class Panel {
         if(position>=0&&position<shown.size())grid.setSelectionFromTop(position,top);
     }
     void choose(String set){
+        if(filter.equals("В наборе"))selected.clear();
         name=set;verified=false;history=name.isEmpty()?null:new History(sets.optJSONObject(name));
         prefs.edit().putString(scope+".last",name).apply();
 
@@ -337,6 +383,7 @@ final class Panel {
         apply();
     }
     void activate(String key,History h){
+        if(filter.equals("В наборе")&&!key.equals(name))selected.clear();
         name=key;history=h;verified=h.data.has("synced");
         prefs.edit().putString(scope+".last",key).apply();apply();
     }
@@ -375,7 +422,7 @@ final class Panel {
         String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
             "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
             "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.4.0":prefs.getString("profile","")+
+        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.5.0":prefs.getString("profile","")+
             "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
             .setItems(items,(d,i)->guard(()->{
                 switch(i){
@@ -511,7 +558,7 @@ final class Panel {
             }));
     }
     void missing(String key){
-        verified=false;
+        if(key.equals(name)){verified=false;apply();}
         forget(key,"Telegram не нашёл этот набор. Возможно, он уже удалён.\n",null);
     }
     void deletePack(String key){
@@ -550,7 +597,7 @@ final class Panel {
         button(p,"Стикеры",()->{d.dismiss();new ServerView(this).show();}).setTextColor(PINK);
         button(p,"Создать копию",()->{d.dismiss();new PacksView(this).create(name);});
         button(p,"Обновить",()->{d.dismiss();sync(false,true);});
-        button(p,"Открыть в Telegram",()->link(name,false));
+        button(p,"Открыть в Telegram",()->{d.dismiss();link(name,false);});
         if(history.needsReview()){
             int n=history.reviews().size()+(history.data.has("pending")?1:0);
             button(p,"Сверить вручную · "+n,()->{d.dismiss();new ServerView(this).review();});
@@ -594,7 +641,11 @@ final class Panel {
     void link(String set,boolean copy){
         String url="https://t.me/addstickers/"+set;
         if(copy)((ClipboardManager)a.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("TT2TG",url));
-        else open(url);
+        else {
+            if(editor==null)linkedPack=set;
+            open(url);
+            grid.postDelayed(()->{if(set.equals(linkedPack))linkedPack=null;},3000);
+        }
     }
     void sync(boolean select){sync(select,false);}
     void sync(boolean select,boolean showPack){
@@ -639,7 +690,35 @@ final class Panel {
             }catch(Exception e){return ()->ask("Тест WebM",report.conversion,null,null,null);}
         });
     }
+    void removeSelected(){
+        if(history==null||selected.isEmpty()||!shown.containsAll(selected)){
+            status.setText("Выберите стикеры в наборе");return;
+        }
+        String key=name;
+        History target=history;
+        Set<String> ids=new LinkedHashSet<>();
+        for(Favourites f:selected){
+            String uid=target.data.optString("verifiedId:"+f.id);
+            if(!target.present(uid)){sync(false);return;}
+            ids.add(uid);
+        }
+        String title=target.data.optString("title",key);
+        List<String> before=target.order();
+        if(ids.size()>=before.size()){status.setText("Оставьте хотя бы один стикер в наборе");return;}
+        Editor.ask(this,title,ids.size(),()->{
+            if(history!=target||!key.equals(name)||!filter.equals("В наборе")||!shown.containsAll(selected))return;
+            task("Удаляю…",()->{
+                PackEdit edit=new PackEdit(transfer(target,key));
+                String result;
+                try{result=edit.delete(title,before,ids);}
+                catch(Exception e){result=Transfer.message(Transfer.reason(e));}
+                String text=result;
+                return ()->{apply();status.setText(text);};
+            });
+        });
+    }
     void runSelection(boolean telegram){
+        if(telegram&&filter.equals("В наборе")){removeSelected();return;}
         if(telegram&&history!=null&&Transfer.unfinished(history.data)){resume();return;}
         if(selected.isEmpty()){status.setText("Сначала выберите стикеры");return;}
         List<Favourites> batch=new ArrayList<>(selected);
@@ -680,7 +759,10 @@ final class Panel {
             public void save()throws Exception{sets.put(key,h.data);Panel.this.save();}
             public boolean stop(){return stop||closed||Thread.currentThread().isInterrupted();}
             public void progress(String phase,int i,int total){
-                ui(()->status.setText(phase+(total==0?"…":" · "+i+" / "+total)));
+                ui(()->{
+                    String progress=phase+(total==0?"…":" · "+i+" / "+total);
+                    status.setText(progress);if(editor!=null)editor.note.setText(progress);
+                });
             }
             public byte[] original(String id)throws Exception{
                 Favourites item=lookup.get(id);
@@ -770,7 +852,7 @@ final class Panel {
         for(Iterator<String> it=sets.keys();it.hasNext();){
             String key=it.next();
             JSONObject data=sets.optJSONObject(key);
-            if(data!=null&&(new History(data).needsReview()||data.has("queue")||data.has("creation"))&&
+            if(data!=null&&(key.equals(name)||data.has("editing")||new History(data).needsReview()||data.has("queue")||data.has("creation"))&&
                 !"draft".equals(data.optString("creation")))pending.add(key);
         }
         if(pending.isEmpty())return;
@@ -783,9 +865,12 @@ final class Panel {
                     Transfer run=transfer(h,key);
                     run.recover();
                     if(h==history){done.addAll(run.finished);verified=h.data.has("synced");}
-                }catch(Exception e){plugin.telegram.add("Обновление · "+Transfer.reason(e));}
+                }catch(Exception e){
+                    if(key.equals(name)&&history.data.has("missing"))verified=false;
+                    plugin.telegram.add("Обновление · "+Transfer.reason(e));
+                }
             }
-            return ()->{selected.removeIf(f->done.contains(f.id));apply();};
+            return ()->{selected.removeIf(f->done.contains(f.id));apply();if(history!=null&&history.data.has("missing"))status.setText("Telegram не нашёл набор");};
         });
     }
     void progress(int index,int total){ui(()->status.setText("Обработка "+index+" / "+total));}

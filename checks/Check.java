@@ -41,6 +41,7 @@ public class Check {
         BotCheck.run();
         ExportCheck.run();
         BatchCheck.run();
+        EditCheck.run();
         PackCheck.run();
         CacheCheck.run();
         List<Item> input=new ArrayList<>();

@@ -45,7 +45,7 @@ final class PacksView {
             else if(data.has("synced")&&new History(data).needsReview())
                 p.icon(top,MORE,"Сверить",()->{d.dismiss();p.choose(key);new ServerView(p).review();});
             else p.icon(top,MORE,"Убрать запись",()->{d.dismiss();p.forget(key,"",null);});
-            p.label(card,(active?"Активный · ":"")+(creating?"Создание":data.optString("count","—")+" из 120")+
+            p.label(card,(active?"Активный · ":"")+(data.has("missing")?"Не найден":creating?"Создание":data.optString("count","—")+" из 120")+
                 (resume?" · Есть очередь":""),13).setTextColor(active?PINK:MUTED);
             LinearLayout actions=p.row(card);
             if(resume)p.button(actions,"Продолжить",()->{d.dismiss();p.choose(key);p.resume();}).setTextColor(PINK);
@@ -53,7 +53,7 @@ final class PacksView {
             else if(!active)p.button(actions,"Выбрать",()->{d.dismiss();p.choose(key);p.sync(false);}).setTextColor(PINK);
             if(!creating){
                 p.button(actions,"Стикеры",()->{d.dismiss();new ServerView(p,key).show();});
-                p.button(actions,"Telegram",()->p.link(key,false));
+                p.button(actions,"Telegram",()->{d.dismiss();p.link(key,false);});
             }
             d.getWindow().getDecorView().post(()->cover(d,image,key,data));
         }
@@ -73,7 +73,7 @@ final class PacksView {
     }
 
     void cover(Dialog d,ImageView image,String key,JSONObject data){
-        if(!d.isShowing()||p.closed||data.has("creation"))return;
+        if(!d.isShowing()||p.closed||data.has("creation")||data.has("missing"))return;
         JSONObject cached=data.optJSONObject("cover");
         p.classifier.execute(()->{
             if(!d.isShowing()||p.closed)return;

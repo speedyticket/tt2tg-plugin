@@ -2,7 +2,7 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.4.0 over 0.3.5 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.5.0 over 0.4.0 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
 
 ## First test without Telegram
 
@@ -36,6 +36,19 @@ Connect a bot only if you trust the mod and all its extensions. They share a pro
 3. For additions, check the active title, open **Новые**, select stickers and tap **Добавить**. TT2TG remembers the pack, emoji and long animation policy. Change the latter two in settings. Each pack holds up to 120 stickers. You can create another pack for the rest.
 4. After stopping, open the selector and tap **Продолжить** on the pack. If files still need uploading, open favourites in the same TikTok account and refresh the list. Observe any wait time shown by Telegram.
 
+## Pack editor
+
+Open **Мои наборы → Стикеры** to see the entire pack, including stickers added directly in Telegram. The **В наборе** tab on the main screen shows only stickers linked to your TikTok favourites. Bots can edit packs they created.
+
+- Tap a sticker to enlarge it. Long-press to remove it, replace it with a TikTok favourite or replace its emoji list with one new emoji. WebM supports short animated previews. TGS uses thumbnails.
+- Tap **Выбрать**, select stickers and confirm removal. This changes the pack for everyone and leaves TikTok favourites intact. The editor protects the last sticker from removal or replacement.
+- Tap **Порядок**, hold a sticker and drag it. Choose **Сохранить** (Save) or **Отмена** (Cancel). If membership or order changed before saving, repeat the move on the refreshed grid.
+- Use the three-dot menu to rename the pack, open it or copy its link. Renaming keeps the address unchanged.
+
+Removed stickers remain under **Все** (All) while they are in your favourites. They stay out of **Новые** (New). To add one back, select it manually.
+
+Bulk edits run in steps. If interrupted, wait for any Telegram cooldown to end and refresh the pack. Check the remaining stickers before trying again. Avoid editing in another client while saving.
+
 ## Changing a link
 
 Open **Мои наборы → three-dot menu → Создать копию**. Enter a new prefix and check the preview. TT2TG uses current Telegram membership, so there is no need to reselect stickers. The source and its link remain intact. Check the active pack after creation. People using the old link will need the new one.
@@ -46,7 +59,7 @@ Avoid resending the same files. Reopening TT2TG or refreshing the pack checks me
 
 ## If Telegram displays a stale pack
 
-[Telegram explains](https://bugs.telegram.org/c/39647) that changes can take up to an hour. The [Android app](https://github.com/TelegramMessenger/Telegram-Android/blob/master/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java) tracks cache age. The Bot API has no documented way to refresh an installed pack on demand. Check the exact link in another client if necessary. Keep the pack intact. Optional archive instructions are under **Стикеры → В Telegram старый состав?**.
+[Telegram explains](https://bugs.telegram.org/c/39647) that changes can take up to an hour. The Bot API has no documented way to refresh an installed pack on demand. Check the exact link in another client if necessary. Keep the pack intact. For optional archive instructions, open the editor’s **three-dot menu → В Telegram старый состав?**.
 
 ## Removing one pack
 

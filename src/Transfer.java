@@ -35,7 +35,8 @@ final class Transfer {
         if(queue!=null)for(int i=0;i<queue.length();i++)jobs.add(queue.getJSONObject(i));
     }
     static String message(String text){
-        return text.replaceFirst("^(?:getStickerSet|uploadStickerFile|addStickerToSet|createNewStickerSet|getFile) · ","");
+        return text.replaceFirst("^(?:getStickerSet|uploadStickerFile|addStickerToSet|createNewStickerSet|getFile|"+
+            "deleteStickerFromSet|setStickerPositionInSet|setStickerSetTitle|setStickerEmojiList|replaceStickerInSet) · ","");
     }
     static String reason(Exception e){return e instanceof Bot.Problem?e.getMessage():Report.reason(e);}
     static boolean ready(JSONObject j){
@@ -109,6 +110,7 @@ final class Transfer {
                 reads++;JSONObject pack=bot.get(name);
                 accept(pack);return;
             }catch(Bot.Problem e){
+                if(e.issue==Bot.Issue.MISSING&&!data.has("creation")){h.missing();hooks.save();}
                 problem(e);
                 if(i>=1||hooks.stop()||blocked()||e.code>=400&&e.code<500&&!(e.issue==Bot.Issue.MISSING&&data.has("creation")))throw e;
                 hooks.pause(550);

@@ -13,6 +13,7 @@ TT2TG is an Android plugin for moving your favourite TikTok MC stickers to Teleg
 - Create Telegram sticker packs and add to existing ones.
 - Select multiple stickers at once and automatically skip duplicates.
 - Manage multiple packs.
+- Delete, replace and reorder stickers in a full-screen editor.
 
 TT2TG runs directly on your phone. You don’t need a computer or a server of your own.
 
@@ -30,6 +31,7 @@ Requires Android 10 or later and TikTok MC 1.0.6 Beta based on TikTok 47.9.3 wit
 Connect a personal bot using the [BotFather guide](GUIDE.en.md#personal-bot). Tap **Создать набор** (Create pack), enter a title and choose a link prefix. The preview includes the required bot username suffix.
 
 - To add stickers, check the active pack above the grid, select stickers under **Новые** (New) and tap **Добавить** (Add).
+- Open [Мои наборы → Стикеры](GUIDE.en.md#pack-editor) to edit a pack. Use **В наборе** (In pack) to remove imported stickers directly from the main screen.
 - To change the link, go to **Мои наборы → pack menu → Создать копию** (Create copy). The original pack keeps its link.
 - Each pack holds up to 120 stickers. Animations longer than three seconds are skipped by default. Choose trimming or faster playback in settings.
 

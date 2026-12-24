@@ -36,6 +36,14 @@ TT2TG загружает файлы по очереди и создаёт наб
 
 Для Telegram нужен личный бот. Токен хранится в памяти, если не выбрано шифрованное хранение. Android Keystore не изолирует плагин от кода в том же процессе. В локальных настройках сохраняются идентификаторы Telegram, названия наборов, хеши и соответствия. TT2TG не читает данные входа TikTok.
 
+### Редактирование набора
+
+При открытии редактора, возврате в приложение и перед записью TT2TG читает [состав Telegram](https://core.telegram.org/bots/api#getstickerset). Локальная история хранит подтверждённые соответствия отдельно для каждого набора. Пропажа стикера из состава не стирает его историю и не запускает повторную отправку. При возвращении того же `file_unique_id` связь снова становится активной. Файл с другим идентификатором автоматически не привязывается к старому источнику только по позиции или эмодзи.
+
+Для [удаления](https://core.telegram.org/bots/api#deletestickerfromset) и [перестановки](https://core.telegram.org/bots/api#setstickerpositioninset) используются актуальные `file_id`. При сортировке плагин оставляет на месте наибольшую общую подпоследовательность и перемещает остальные стикеры по одному. Перед сохранением сравниваются состав, порядок и название. Длинные серии дополнительно сверяются через каждые десять операций. Запросы не образуют атомарную транзакцию. Если операция прервалась, плагин читает фактический результат без автоматического повтора записи.
+
+Плагин запрещает удаление последнего стикера и его [замену](https://core.telegram.org/bots/api#replacestickerinset), поскольку Telegram описывает замену как удаление, добавление и перестановку. Поведение при удалении последнего элемента в Bot API отдельно не определено. Для [эмодзи](https://core.telegram.org/bots/api#setstickeremojilist) редактор заменяет весь список одним значением. [Смена названия](https://core.telegram.org/bots/api#setstickersettitle) сохраняет короткий адрес.
+
 ### Источники и сравнение
 
 - [MargyT](https://git.narez.xyz/narezany/MargyT) и его [Stickers.java](https://git.narez.xyz/narezany/MargyT/src/branch/main/inject/java/cat/narezany/margyt/Stickers.java) описывают работу с MessageListStickerClickAbility и StickerTemplate на уровне мода. [tiktokmi](https://github.com/fuckramochka/tiktokmi/tree/67ccb08/inject/java/mi/tiktokmi) также ищет адреса в шаблоне сообщения. Длина адреса не гарантирует, что найден оригинал.
@@ -78,6 +86,14 @@ The queue saves order, animation mode, emoji, file references and state before e
 Checking a link does not reserve the address. Telegram can reject a short name during creation even if getStickerSet finds no set. Keep the display title and choose a different link. Removing one record from TT2TG works locally. To delete a set in Telegram, the plugin shows current pack details and calls [deleteStickerSet](https://core.telegram.org/bots/api#deletestickerset) once after separate confirmation. Only the bot that created the set can delete it.
 
 Only the personal bot talks to api.telegram.org. A token is held in memory unless encrypted storage is selected. Android Keystore cannot isolate a plugin from other code in its host process. Local preferences contain account IDs, set names, hashes and mappings. No TikTok credentials are read. Telegram transport errors are reduced to fixed messages.
+
+### Pack editing
+
+TT2TG reads [Telegram membership](https://core.telegram.org/bots/api#getstickerset) when the editor opens, when the app returns to the foreground and before saving. Verified source mappings are scoped to a pack. Removing a sticker preserves its history without triggering an upload. If the same `file_unique_id` returns, the mapping becomes active again. Position or emoji alone cannot establish that a new file belongs to a previous source.
+
+[Deletion](https://core.telegram.org/bots/api#deletestickerfromset) and [reordering](https://core.telegram.org/bots/api#setstickerpositioninset) use fresh `file_id` values. Reordering keeps a longest common subsequence in place and moves each remaining item once. TT2TG compares membership, order and title before saving and checks long batches after every ten operations. Writes are not atomic. After an interruption the plugin reads the actual result without automatically replaying writes.
+
+The editor protects the last sticker from removal and [replacement](https://core.telegram.org/bots/api#replacestickerinset). Telegram describes replacement as removal, addition and repositioning. The Bot API does not specify what happens when the last sticker is removed. Editing [emoji](https://core.telegram.org/bots/api#setstickeremojilist) replaces the entire list with a single value. [Renaming](https://core.telegram.org/bots/api#setstickersettitle) preserves the pack address.
 
 ### Source comparison
 

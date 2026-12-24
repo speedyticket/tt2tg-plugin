@@ -11,7 +11,7 @@ public final class Main extends Plugin {
     Library library;
     @Override public void onStart(Context context) {
         active = true;
-        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.4.0", () -> {
+        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.5.0", () -> {
             android.app.Activity a = host().screen();
             if (active && a != null) a.runOnUiThread(() -> {
                 if (!active || a.isFinishing()) return;
