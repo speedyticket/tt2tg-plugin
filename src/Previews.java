@@ -19,47 +19,65 @@ final class Previews {
     };
     Previews(Panel p){this.p=p;}
     final Map<String,List<Binding>> pending=new HashMap<>();
-    void close(){pool.shutdownNow();cache.evictAll();pending.clear();}
+    final Set<Binding> bound=new HashSet<>();
+    void unbind(ImageView image){
+        Binding b=(Binding)image.getTag();
+        if(b==null)return;
+        if(b.observer!=null&&b.observer.isAlive())b.observer.removeOnWindowFocusChangeListener(b);
+        b.recycled=true;image.removeCallbacks(b);bound.remove(b);image.setTag(null);
+    }
+    void close(){
+        pool.shutdownNow();cache.evictAll();pending.clear();
+        for(Binding b:new ArrayList<>(bound))unbind(b.image);
+    }
     void local(ImageView v,Favourites item){
         v.post(()->{
-            if(pool.isShutdown())return;
+            if(pool.isShutdown()||v.getTag()!=item)return;
             pool.execute(()->{
                 if(!v.isAttachedToWindow())return;
                 try{
                     Bitmap b=p.gallery.library.tile(item,p.report);
-                    p.ui(()->v.setImageBitmap(b));
+                    p.ui(()->{if(v.getTag()==item&&v.isAttachedToWindow()&&!pool.isShutdown())v.setImageBitmap(b);});
                 }catch(Exception ignored){}
             });
         });
     }
     // A recycled cell may change identity while a file is being fetched.
-    final class Binding implements Runnable {
+    final class Binding implements Runnable,android.view.ViewTreeObserver.OnWindowFocusChangeListener {
         final ImageView image;
         final String key;
+        android.view.ViewTreeObserver observer;
         int index;
         volatile boolean recycled;
         Binding(ImageView image,String key){this.image=image;this.key=key;}
         boolean active(){return image.isAttachedToWindow()&&image.getTag()==this&&!pool.isShutdown();}
+        public void onWindowFocusChanged(boolean focus){
+            image.removeCallbacks(this);if(focus&&active())run();
+        }
         public void run(){
             if(!active())return;
             Bitmap[] frames=cache.get(key);
             if(frames==null)return;
             if(index==0||image.hasWindowFocus())image.setImageBitmap(frames[index++%frames.length]);
-            if(frames.length>1)image.postDelayed(this,125);
+            image.removeCallbacks(this);
+            if(frames.length>1&&image.hasWindowFocus())image.postDelayed(this,125);
         }
     }
 
     void bind(ImageView image,JSONObject row,boolean full){
         String key=row.optString("file_unique_id")+(full?":full":":grid");
         Binding prior=(Binding)image.getTag();
-        if(prior!=null){prior.recycled=true;image.removeCallbacks(prior);}
+        if(prior!=null&&prior.key.equals(key)&&image.getDrawable()!=null)return;
+        unbind(image);
         Binding binding=new Binding(image,key);
-        image.setTag(binding);
+        image.setTag(binding);bound.add(binding);
         Bitmap[] cached=cache.get(key);
         image.setImageBitmap(cached==null?null:cached[0]);
         image.setBackground(cached==null?Dark.shape(Dark.GRAY,p.dp(12)):null);
         image.post(()->{
             if(!binding.active())return;
+            binding.observer=image.getViewTreeObserver();
+            binding.observer.addOnWindowFocusChangeListener(binding);
             if(cache.get(key)!=null){image.setBackground(null);binding.run();return;}
             List<Binding> list=pending.get(key);
             if(list!=null){list.add(binding);return;}
@@ -69,7 +87,7 @@ final class Previews {
                 Bitmap[] result=null;
                 try{
                     for(Binding b:waiting)if(!b.recycled){
-                        result=load(row,full);break;
+                        result=load(row,full);p.report.decoded(key);break;
                     }
                 }catch(Exception|OutOfMemoryError e){
                     p.plugin.telegram.add("Превью · "+(e instanceof Bot.Problem?e.getMessage():Report.reason(e)));

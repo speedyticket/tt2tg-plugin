@@ -16,6 +16,19 @@ final class Report {
     private final Set<String> loaded=new HashSet<>(),failed=new HashSet<>();
     private final ArrayDeque<String> samples=new ArrayDeque<>();
     StickerCache cache;
+    int binds,badges,refreshes,scrolls,gaps;
+    long openMs=-1;
+    boolean repeat;
+    final java.util.concurrent.atomic.AtomicInteger decodes=new java.util.concurrent.atomic.AtomicInteger(),
+        repeats=new java.util.concurrent.atomic.AtomicInteger();
+    final Set<String> decoded=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    void decoded(String key){decodes.incrementAndGet();if(!decoded.add(key))repeats.incrementAndGet();}
+    String performance(int bytes){
+        return "\nОкно "+(repeat?"повторно ":"")+time(openMs)+" · RAM миниатюр "+bytes/1024+" КиБ"+
+            "\nСетки · привязок "+binds+" · обновлений "+refreshes+" · номеров "+badges+
+            "\nДекодирований превью "+decodes+" · повторных "+repeats+
+            "\nПрокрутка · интервалов "+scrolls+" · дольше 32 мс "+gaps;
+    }
     String scope="";
     final long start=System.nanoTime();
     volatile long listMs=-1,firstMs=-1,screenMs=-1,previewMs=-1,fullMs=-1;
@@ -78,7 +91,7 @@ final class Report {
         return "Ошибка обработки";
     }
     synchronized String summary(int found){
-        StringBuilder s=new StringBuilder("TT2TG 0.5.0 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
+        StringBuilder s=new StringBuilder("TT2TG 0.5.1 · API 3 · 47.9.3\nИсточник · getFavouriteStickersFlow\n");
         s.append("Найдено ").append(found).append(" · превью загружено ").append(loaded.size())
             .append(" · ошибок ").append(failed.size())
             .append(" · без результата ").append(Math.max(0,found-loaded.size()-failed.size()))

@@ -7,6 +7,9 @@ import org.json.*;
 final class Transfer {
     interface Hooks {
         void save()throws Exception;
+        default void remember(JSONObject job,byte[] media)throws Exception{}
+        default int reviewLimit(){return Integer.MAX_VALUE;}
+        default long reviewMillis(){return Long.MAX_VALUE;}
         default void pause(int ms)throws Exception{Thread.sleep(ms);}
         default boolean stop(){return Thread.currentThread().isInterrupted();}
         default void progress(String phase,int i,int total){}
@@ -126,6 +129,8 @@ final class Transfer {
             String state=j.optString("state");
             if(state.equals("sent")||state.equals("accepted")){
                 String id=j.getString("id");
+                checks.fresh.add(id);
+                if(!j.has("sourceScope")&&data.has("account"))j.put("sourceScope",data.optString("account"));
                 j.put("state","verify");
                 data.put("review:"+id,j);
             }
@@ -175,6 +180,7 @@ final class Transfer {
            "unknown".equals(data.optString("creation"))&&added>0)data.remove("creation");
     }
     void recover()throws Exception{
+        checks.freshOnly=false;
         if(draft())return;
         if(blocked())throw new Bot.Problem(429,"Telegram попросил подождать. Обновите позже");
         sync();
@@ -225,6 +231,7 @@ final class Transfer {
         if(hooks.stop())return;
         j.put("sentHash",Media.hash(bytes)).put("format",video?"video":"static");
         if(!video)j.put("pixels",Media.pixelHash(bytes));
+        hooks.remember(j,bytes);
         uploads++;
         JSONObject f=bot.upload(owner,bytes);
         String file=History.identifier(f,"file_id"),uid=History.identifier(f,"file_unique_id");
@@ -321,6 +328,7 @@ final class Transfer {
         return part;
     }
     void run()throws Exception{
+        checks.freshOnly=true;
         if(blocked())throw new Bot.Problem(429,"Telegram попросил подождать. Продолжите позже");
         if(!draft()){
             sync();
@@ -363,7 +371,7 @@ final class Transfer {
         if(!draft()){
             if(h.needsReview()&&waiting>0&&!blocked()){
                 // Retry a lagging snapshot only when documents have not appeared at all.
-                for(JSONObject op:h.reviews())if(checks.possible(op).isEmpty()){
+                for(JSONObject op:h.reviews())if(checks.fresh.contains(op.optString("id"))&&checks.possible(op).isEmpty()){
                     hooks.pause(650);
                     if(!hooks.stop())sync();
                     break;

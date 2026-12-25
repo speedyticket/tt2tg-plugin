@@ -42,6 +42,7 @@ public class Check {
         ExportCheck.run();
         BatchCheck.run();
         EditCheck.run();
+        PolishCheck.run();
         PackCheck.run();
         CacheCheck.run();
         List<Item> input=new ArrayList<>();

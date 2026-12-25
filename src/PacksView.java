@@ -24,58 +24,118 @@ final class PacksView {
         return b;
     }
     void show(){
-        LinearLayout body=p.column();
-        AlertDialog d=sheet("Мои наборы",body);
+        Sheet s=new Sheet(p);s.page("Мои наборы",null);
         List<String> keys=new ArrayList<>();
         for(Iterator<String> it=p.sets.keys();it.hasNext();)keys.add(it.next());
         keys.sort(Comparator.comparingInt(k->k.equals(p.name)?0:1));
         for(String key:keys){
             JSONObject data=p.sets.optJSONObject(key);
             boolean active=key.equals(p.name);
-            boolean creating=data.has("creation"),resume=Transfer.unfinished(data);
-            LinearLayout card=p.column();
-            card.setBackground(shape(BLACK,p.dp(16)));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=p.dp(10);body.addView(card,lp);
-            LinearLayout top=p.row(card);
-            ImageView image=new ImageView(p.a);top.addView(image,p.dp(46),p.dp(46));
-            image.setBackground(shape(GRAY,p.dp(12)));
-            TextView label=p.label(top,data.optString("title",key),16);
-            label.setPadding(p.dp(10),0,0,0);label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);
-            if(!creating)p.icon(top,MORE,"Действия с набором",()->{d.dismiss();p.choose(key);p.packMenu();});
-            else if(data.has("synced")&&new History(data).needsReview())
-                p.icon(top,MORE,"Сверить",()->{d.dismiss();p.choose(key);new ServerView(p).review();});
-            else p.icon(top,MORE,"Убрать запись",()->{d.dismiss();p.forget(key,"",null);});
-            p.label(card,(active?"Активный · ":"")+(data.has("missing")?"Не найден":creating?"Создание":data.optString("count","—")+" из 120")+
-                (resume?" · Есть очередь":""),13).setTextColor(active?PINK:MUTED);
-            LinearLayout actions=p.row(card);
-            if(resume)p.button(actions,"Продолжить",()->{d.dismiss();p.choose(key);p.resume();}).setTextColor(PINK);
-            else if(creating)p.button(actions,"Обновить",()->{d.dismiss();p.choose(key);p.sync(false);});
-            else if(!active)p.button(actions,"Выбрать",()->{d.dismiss();p.choose(key);p.sync(false);}).setTextColor(PINK);
-            if(!creating){
-                p.button(actions,"Стикеры",()->{d.dismiss();new ServerView(p,key).show();});
-                p.button(actions,"Telegram",()->{d.dismiss();p.link(key,false);});
-            }
-            d.getWindow().getDecorView().post(()->cover(d,image,key,data));
+            LinearLayout row=p.row(s.body);row.setMinimumHeight(p.dp(76));
+            ImageView image=new ImageView(p.a);row.addView(image,p.dp(48),p.dp(50));
+            LinearLayout labels=p.column();labels.setPadding(p.dp(14),0,p.dp(4),0);
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            TextView title=p.label(labels,data.optString("title",key),17);
+            title.setPadding(0,0,0,p.dp(3));title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
+            TextView count=p.label(labels,summary(data),14);
+            count.setTextColor(MUTED);count.setPadding(0,0,0,0);
+            if(active)s.icon(row,CHECK,PINK,42).setContentDescription("Активный набор");
+            Icon more=s.icon(row,MORE,WHITE,44);
+            more.setContentDescription("Действия · "+data.optString("title"));
+            ((LinearLayout.LayoutParams)more.getLayoutParams()).rightMargin=-p.dp(10);
+            more.setOnClickListener(v->{if(!s.leaving&&!p.busy)actions(s,key);});
+            s.tap(row,()->s.exit(()->{
+                if(data.has("creation")){p.choose(key);p.status.setText("Продолжите экспорт через меню набора");}
+                else if(active)new ServerView(p,key).show();
+                else{p.choose(key);p.sync(false);}
+            }));
+            image.post(()->cover(s,image,key,data));
         }
-        primary(body,"Создать набор",()->{d.dismiss();create("");});
-        p.button(body,"Подключить по ссылке",()->{
-            d.dismiss();
-            LinearLayout form=p.column();
-            EditText link=p.input(form,"","https://t.me/addstickers/…");
-            p.ask("Набор этого бота",null,form,"Подключить",()->{
+        if(!keys.isEmpty())s.divider();
+        s.item(PLUS,"Создать набор",()->s.exit(()->create("")));
+        s.item(LINK,"Подключить по ссылке",()->{
+            s.page("Подключить по ссылке",null);
+            EditText link=p.input(s.body,"","https://t.me/addstickers/…");
+            s.item(CHECK,"Подключить",()->{
                 String bot=p.prefs.getString("username","");
                 String key=p.existing(Packs.address(link.getText().toString(),bot));
-                if(!Bot.validName(key,bot)){p.status.setText("Проверьте ссылку и бота");return;}
-                p.attachPack(key);
+                if(!Bot.validName(key,bot)){link.setError("Проверьте ссылку и владельца бота");return;}
+                s.exit(()->p.attachPack(key));
             });
         });
-        d.show();
+        s.open();
     }
-
+    String summary(JSONObject data){
+        if(data.has("missing"))return "Не найден";
+        if(data.has("creation"))return "Создание";
+        return data.optString("count","—")+" из "+History.LIMIT;
+    }
+    void actions(Sheet s,String key){
+        JSONObject data=p.sets.optJSONObject(key);
+        s.page(data.optString("title",key),summary(data));
+        if(Transfer.unfinished(data))s.item(REFRESH,"Продолжить экспорт",()->s.exit(()->{p.choose(key);p.resume();}));
+        if(!data.has("creation")){
+            if(!key.equals(p.name))s.item(EDIT,"Редактировать",()->s.exit(()->new ServerView(p,key).show()));
+            s.item(PLANE,"Открыть в Telegram",()->s.exit(()->p.link(key,false)));
+            s.item(LINK,"Скопировать ссылку",()->s.exit(()->{p.link(key,true);p.status.setText("Ссылка скопирована");}));
+            s.item(COPY,"Создать копию",()->s.exit(()->create(key)));
+        }
+        s.link(MORE,"Ещё",()->extras(s,key));
+    }
+    void extras(Sheet s,String key){
+        JSONObject data=p.sets.optJSONObject(key);
+        boolean active=key.equals(p.name);
+        History h=active?p.history:new History(data);
+        s.page("Ещё",null);
+        if(!data.has("creation")){
+            s.item(EDIT,"Переименовать",()->{
+                s.page("Переименовать",null);
+                String title=data.optString("title");
+                EditText field=p.input(s.body,title,"Название набора");
+                s.info("t.me/addstickers/"+key);
+                s.item(CHECK,"Сохранить",()->{
+                    String name=field.getText().toString().trim();
+                    if(name.isEmpty()||name.length()>64){field.setError("От 1 до 64 символов");return;}
+                    s.exit(()->p.task("Переименовываю…",()->{
+                        PackEdit edit=new PackEdit(p.transfer(h,key));
+                        PackEdit.View view=edit.read();
+                        if(!view.title.equals(title))throw PackEdit.conflict();
+                        String result=edit.change(view,null,name);
+                        return ()->{p.apply();p.status.setText(result);};
+                    }));
+                });
+            });
+            if(active)s.item(CHECK,"Выбрать новые",()->s.exit(()->p.sync(true)));
+        }
+        if(!"draft".equals(data.optString("creation")))
+            s.item(REFRESH,"Обновить состав",()->s.exit(()->refresh(key,h)));
+        s.link(INFO,"Сведения о наборе",()->{
+            s.page("Сведения о наборе",null);
+            s.info(p.details(data,key));
+            s.item(LINK,"Скопировать ссылку",()->s.exit(()->p.link(key,true)));
+        });
+        if(h.needsReview()){
+            int n=h.reviews().size()+(data.has("pending")?1:0);
+            s.item(LOG,"Сверить вручную",String.valueOf(n),true,()->s.exit(()->new ServerView(p,key).review()));
+        }
+        if(active)for(Favourites f:p.all)if(h.legacy(f.id)){
+            s.item(LOG,"Восстановить историю",()->s.exit(p::legacyAudit));break;
+        }
+        s.divider();
+        s.item(REMOVE,"Убрать из TT2TG",()->s.exit(()->p.forget(key,"",null)));
+        if(!data.has("creation"))s.danger(TRASH,"Удалить из Telegram",()->s.exit(()->p.deletePack(key)));
+    }
+    void refresh(String key,History h){
+        p.task("Обновляю набор…",()->{
+            try{p.transfer(h,key).recover();}
+            catch(Bot.Problem e){if(e.issue==Bot.Issue.MISSING&&!h.data.has("creation"))return ()->p.missing(key);throw e;}
+            return ()->{if(h==p.history){p.verified=true;p.apply();}p.status.setText(summary(h.data));};
+        });
+    }
     void cover(Dialog d,ImageView image,String key,JSONObject data){
         if(!d.isShowing()||p.closed||data.has("creation")||data.has("missing"))return;
         JSONObject cached=data.optJSONObject("cover");
-        p.classifier.execute(()->{
+        p.gallery.focus.execute(()->{
             if(!d.isShowing()||p.closed)return;
             try{
                 JSONObject file=cached;
@@ -85,7 +145,10 @@ final class PacksView {
                     snapshot.sync(key,bot.get(key));file=snapshot.data.optJSONObject("cover");
                 }
                 if(file==null||!d.isShowing())return;
-                Bitmap tile=Media.tile(bot.downloadSticker(file.getString("file_id"),file.getString("file_unique_id"),true));
+                String cache=p.scope+"|cover|"+file.getString("file_unique_id");
+                Bitmap known=p.gallery.library.thumbs.get(cache);
+                Bitmap tile=known!=null?known:Media.tile(bot.downloadSticker(file.getString("file_id"),file.getString("file_unique_id"),true));
+                if(!p.closed)p.gallery.library.thumbs.put(cache,tile);
                 p.ui(()->{if(d.isShowing())image.setImageBitmap(tile);});
             }catch(Exception e){p.plugin.telegram.add("Обложка · "+Transfer.reason(e));}
         });

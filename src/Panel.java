@@ -14,6 +14,9 @@ import java.util.concurrent.*;
 import org.json.*;
 
 final class Panel {
+    static int openings;
+    final boolean repeat=++openings>1;
+    final long opened=System.nanoTime();
     final Main plugin;
     final Activity a;
     final SharedPreferences prefs;
@@ -21,7 +24,7 @@ final class Panel {
     final Gallery gallery;
     final List<Favourites> all=new ArrayList<>(), shown=new ArrayList<>(), selected=new ArrayList<>();
     final Map<String,String> formats=new HashMap<>();
-    final Map<String,Integer> numbers=new HashMap<>();
+    final Numbers numbers=new Numbers();
     final Dialog dialog;
     volatile Report report=new Report();
     final ExecutorService classifier=Executors.newSingleThreadExecutor();
@@ -40,6 +43,14 @@ final class Panel {
     History history;
     boolean verified;
     Editor editor;
+    Sheet sheet;
+    String styledFilter;
+    int styledCount=-1;
+    long openMs=-1;
+    volatile boolean recovering;
+    final Runnable clearLink=()->linkedPack=null;
+    final Runnable hideStatus=()->hide();
+    void hide(){status.setVisibility(View.GONE);}
     String linkedPack,returning;
     final Application.ActivityLifecycleCallbacks lifecycle=new Application.ActivityLifecycleCallbacks(){
         public void onActivityPaused(Activity activity){
@@ -101,17 +112,17 @@ final class Panel {
         gallery=new Gallery(this);
         grid.setAdapter(tiles);
         grid.setOnItemClickListener((v,item,pos,id)->{
-            if(busy)return;
+            if(busy&&!recovering)return;
             Favourites f=shown.get(pos);
             if(!selected.remove(f))selected.add(f);
-            mark();
+            if(recovering)markNumbers();else mark();
         });
         grid.setOnItemLongClickListener((v,item,pos,id)->{if(!busy)gallery.preview(shown.get(pos));return true;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         status=label(root,"",13);status.setTextColor(MUTED);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setVisibility(View.GONE);
         status.setOnClickListener(v->{if(!busy)diagnose();});
         status.addTextChangedListener(new android.text.TextWatcher(){
-            final Runnable hide=()->status.setVisibility(View.GONE);
+            final Runnable hide=hideStatus;
             public void beforeTextChanged(CharSequence s,int x,int y,int z){}
             public void afterTextChanged(android.text.Editable s){}
             public void onTextChanged(CharSequence s,int x,int y,int z){
@@ -161,6 +172,7 @@ final class Panel {
     void show(){
         dialog.show();
         dialog.getWindow().setLayout(-1,-1);
+        grid.post(()->{if(!closed)report.openMs=openMs=Report.ms(opened);});
         session();
         a.registerActivityLifecycleCallbacks(lifecycle);
         watchNetwork();refresh();
@@ -172,6 +184,8 @@ final class Panel {
     void release(){
         if(closed)return;
         a.unregisterActivityLifecycleCallbacks(lifecycle);
+        grid.removeCallbacks(clearLink);grid.removeCallbacks(networkCheck);status.removeCallbacks(hideStatus);
+        if(sheet!=null)sheet.dismiss();
         if(editor!=null)editor.window.dismiss();
         closed=stop=true;worker.shutdownNow();classifier.shutdownNow();gallery.close();
         if(listener!=null)try{network.unregisterNetworkCallback(listener);}catch(RuntimeException ignored){}
@@ -234,7 +248,7 @@ final class Panel {
         });
     }
     void finish(){
-        busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");mark();
+        recovering=false;busy=false;send.setVisibility(View.VISIBLE);cancel.setVisibility(View.GONE);status.setText("");mark();
         if(returning!=null||editor!=null&&editor.returning)grid.post(this::resumeVisible);
     }
     void refresh(){
@@ -261,7 +275,7 @@ final class Panel {
                 if(snapshot.scope.equals(report.scope))for(Favourites old:previous){
                     if(byId.containsKey(old.id))selected.add(byId.get(old.id));
                 }
-                report=snapshot;scanId++;gallery.reset();
+                snapshot.repeat=repeat;snapshot.openMs=openMs;report=snapshot;scanId++;gallery.reset();
                 all.clear();all.addAll(list);
                 formats.clear();formats.putAll(ready);apply();
                 if(pos>=0&&pos<list.size())grid.setSelectionFromTop(pos,top);
@@ -271,38 +285,53 @@ final class Panel {
         });
     }
     void mark(){
-        numbers.clear();
-        for(int i=0;i<selected.size();i++)numbers.put(selected.get(i).id,i+1);
-        android.text.SpannableString head=new android.text.SpannableString("Стикеры  "+all.size());
-        head.setSpan(new android.text.style.ForegroundColorSpan(MUTED),9,head.length(),0);
-        head.setSpan(new android.text.style.RelativeSizeSpan(.72f),9,head.length(),0);
-        count.setText(head);
+        if(styledCount!=all.size()){
+            styledCount=all.size();
+            android.text.SpannableString head=new android.text.SpannableString("Стикеры  "+all.size());
+            head.setSpan(new android.text.style.ForegroundColorSpan(MUTED),9,head.length(),0);
+            head.setSpan(new android.text.style.RelativeSizeSpan(.72f),9,head.length(),0);
+            count.setText(head);
+        }
         boolean resume=history!=null&&Transfer.unfinished(history.data);
-        target.setText(history==null?"Мои наборы · Выбрать":history.data.optString("title",name)+"  ·  "+
-            (history.data.has("missing")?"Не найден":history.data.has("creation")?"Создание":history.data.optString("count","—")+" / 120"));
+        String pack=history==null?"Мои наборы · Выбрать":history.data.optString("title",name)+"  ·  "+
+            (history.data.has("missing")?"Не найден":history.data.has("creation")?"Создание":history.data.optString("count","—")+" / 120");
+        if(!pack.contentEquals(target.getText()))target.setText(pack);
         boolean deleting=filter.equals("В наборе");
-        style(send,deleting?0xffba203e:PINK,dp(13));
+        boolean restyle=!filter.equals(styledFilter);
+        if(restyle)style(send,deleting?0xffba203e:PINK,dp(13));
         send.setText(deleting?"Удалить из набора":resume?"Продолжить экспорт":(history==null?"Создать набор":"Добавить")+
             (selected.isEmpty()?"":" · "+selected.size()));
         toggle.setText(selected.isEmpty()?"Выбрать все":"Снять");
-        for(Map.Entry<String,Button> chip:chips.entrySet()){
+        if(restyle)for(Map.Entry<String,Button> chip:chips.entrySet()){
             boolean active=filter.equals(chip.getKey());
             style(chip.getValue(),active?GRAY:BLACK,dp(17));
             chip.getValue().setTextColor(active?WHITE:MUTED);
         }
-        tiles.notifyDataSetChanged();
+        styledFilter=filter;markNumbers();
+    }
+    void markNumbers(){
+        numbers.sync(selected,f->f.id);
+        for(int i=0;i<grid.getChildCount();i++){
+            FrameLayout box=(FrameLayout)grid.getChildAt(i);
+            Favourites item=(Favourites)box.getTag();
+            if(item!=null&&Dark.badge((TextView)box.getChildAt(1),numbers.get(item.id),true))report.badges++;
+        }
     }
     void apply(){
         int pos=grid.getFirstVisiblePosition(),top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
-        shown.clear();
+        List<Favourites> next=new ArrayList<>(all.size());
         for(Favourites f:all){
             boolean known=history!=null && history.known(f.id);
             if(filter.equals("Все") || (filter.equals("Новые")&&(history==null||history.automatic(f.id))) ||
                 (filter.equals("В наборе")&&known&&!history.removed(f.id)) ||
-                filter.equals(formats.get(f.id)))shown.add(f);
+                filter.equals(formats.get(f.id)))next.add(f);
         }
-        if(filter.equals("В наборе"))selected.retainAll(shown);
+        boolean changed=!shown.equals(next);
+        if(changed){shown.clear();shown.addAll(next);}
+        if(filter.equals("В наборе"))selected.retainAll(new HashSet<>(shown));
         mark();
+        if(!changed)return;
+        report.refreshes++;tiles.notifyDataSetChanged();
         if(pos>0&&pos<shown.size())grid.setSelectionFromTop(pos,top);
     }
     void selectFilter(String title){
@@ -319,6 +348,7 @@ final class Panel {
             status.setText("Определяю форматы…");
             classifier.execute(()->{
                 Map<String,String> results=new HashMap<>();
+                long sent=0;
                 for(Favourites f:list){
                     if(current!=report||closed||scan!=scanId||!title.equals(filter))break;
                     try{
@@ -326,8 +356,9 @@ final class Panel {
                         if(kind==null)kind=Media.moving(gallery.library.original(f,current))?"Анимация":"Статика";
                         results.put(f.id,kind);
                     }catch(Exception e){if(current.resumeAt>System.currentTimeMillis())break;continue;}
-                    if(results.size()%8==0){
-                        Map<String,String> batch=new HashMap<>(results);
+                    if(results.size()>=8&&Report.ms(sent)>120){
+                        sent=System.nanoTime();
+                        Map<String,String> batch=new HashMap<>(results);results.clear();
                         ui(()->{if(report==current&&scan==scanId&&title.equals(filter)){formats.putAll(batch);apply();}});
                     }
                 }
@@ -356,7 +387,7 @@ final class Panel {
             ImageView image=(ImageView)box.getChildAt(0);
             TextView badge=(TextView)box.getChildAt(1);
             Integer n=numbers.get(f.id);
-            badge.setVisibility(n==null?View.GONE:View.VISIBLE);badge.setText(String.valueOf(n));
+            Dark.badge(badge,n,false);report.binds++;
             image.setContentDescription("Стикер "+(i+1));
             gallery.bind(box,f);
             return box;
@@ -393,6 +424,7 @@ final class Panel {
             if(closed||!savedSets.equals(prefs.getString(scope,"{}")))
                 throw new Bot.Problem(0,"История изменилась. Откройте плагин заново");
             String next=updated.toString();
+            if(next.equals(savedSets)){sets=updated;return;}
             if(!prefs.edit().putString(scope,next).commit())throw new Bot.Problem(0,"Не удалось сохранить историю. Проверьте память");
             savedSets=next;sets=updated;
         }
@@ -418,51 +450,7 @@ final class Panel {
             }).show();
     }
     String clipLabel(){return "Дольше 3 с · "+ClipPolicy.OPTIONS[ClipPolicy.read(prefs)];}
-    void settings(){
-        String[] items={"Подключить или сменить бота","Эмодзи · "+prefs.getString("emoji","🙂"),
-            "Наборы","Диагностика","Кэш и очистка","Сбросить историю","Отключить и удалить данные",
-            "Проверить подключение","Автопроигрывание · "+(gallery.autoplay?"вкл":"выкл"),clipLabel()};
-        Dark.menu(a).setTitle(owner==0?"TT2TG · 0.5.0":prefs.getString("profile","")+
-            "\n"+owner+(plugin.bot==null&&!prefs.contains("sealed")?" · нужен токен":""))
-            .setItems(items,(d,i)->guard(()->{
-                switch(i){
-                    case 0:connect();break;
-                    case 1:
-                        LinearLayout p=column();EditText e=input(p,prefs.getString("emoji","🙂"),"Эмодзи");
-                        ask("Эмодзи по умолчанию",null,p,"Сохранить",()->{
-                            if(e.length()>0)prefs.edit().putString("emoji",e.getText().toString()).apply();});break;
-                    case 2:packs();break;
-                    case 3:diagnose();break;
-                    case 4:
-                        task("Размер кэша…",()->{
-                            long kb=gallery.library.files.used()/1024;
-                            return ()->ask("Кэш TT2TG",kb+" КиБ на диске · "+gallery.library.thumbs.size()/1024+" КиБ в памяти. Очистить кэш всех аккаунтов?",null,"Очистить",()->
-                                task("Очистка…",()->{gallery.library.clear();return ()->status.setText("Кэш очищен");}));
-                        });break;
-                    case 7:
-                        if(plugin.bot==null&&!prefs.contains("sealed"))connect(true);
-                        else task("Проверяю Telegram…",()->{
-                            JSONObject me=bot().check(true);
-                            return ()->status.setText("Соединение установлено · @"+me.optString("username"));
-                        });
-                        break;
-                    case 9:clipMenu(null);break;
-                    case 8:
-                        gallery.autoplay=!gallery.autoplay;
-                        prefs.edit().putBoolean("autoplay",gallery.autoplay).apply();
-                        gallery.pause();gallery.noMotion.clear();gallery.schedule();
-                        status.setText(gallery.autoplay?"Автопроигрывание включено":"Автопроигрывание выключено");break;
-                    default:
-                        ask(items[i],"Наборы в Telegram сохранятся. Локальные соответствия будут потеряны.",null,"Удалить",()->{
-                            if(i==5){prefs.edit().remove(scope).apply();session();}
-                            else {
-                                plugin.bot=null;plugin.telegram.clear();plugin.lastExport="";prefs.edit().clear().apply();session();
-                                task("Удаляю ключ…",()->{Vault.clear();return ()->status.setText("Telegram отключён");});
-                            }
-                        });
-                }
-            })).show();
-    }
+    void settings(){new Settings(this).show();}
     void diagnose(){
         task("Проверяю кодеки…",()->{
             int enc=0;
@@ -470,7 +458,7 @@ final class Panel {
                 for(android.media.MediaCodecInfo info:new android.media.MediaCodecList(0).getCodecInfos())
                     if(info.isEncoder())for(String t:info.getSupportedTypes())if("video/x-vnd.on2.vp9".equals(t))enc++;
             }catch(RuntimeException e){enc=-1;}
-            String text=plugin.lastExport+"\n"+plugin.telegram.summary()+"\n\n"+report.summary(all.size())+report.stats(gallery.library.files.used())+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
+            String text=plugin.lastExport+"\n"+plugin.telegram.summary()+"\n\n"+report.summary(all.size())+report.stats(gallery.library.files.used())+report.performance(gallery.library.thumbs.size())+Verification.summary(sets)+"\nAndroid API "+android.os.Build.VERSION.SDK_INT+" · VP9 "+enc;
             return ()->{
                 LinearLayout p=column();
                 label(p,text,14).setTextIsSelectable(true);
@@ -537,9 +525,12 @@ final class Panel {
     }
     String details(JSONObject data,String key){
         long time=data.optLong("synced");
-        String when=time==0?"ещё не обновлялся":java.text.DateFormat.getDateTimeInstance(
-            java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(new Date(time));
-        return data.optString("title",key)+"\n"+key+"\n"+data.optString("count","—")+" / "+History.LIMIT+
+        long m=Math.max(0,System.currentTimeMillis()-time)/60000;
+        String when=time==0?"Ещё не обновлялся":m==0?"Только что":m==1?"Минуту назад":
+            m<5?m+" минуты назад":m<10?m+" минут назад":
+            new java.text.SimpleDateFormat(android.text.format.DateUtils.isToday(time)?"'Сегодня,' HH:mm":"dd.MM.yyyy, HH:mm",
+                Locale.getDefault()).format(new Date(time));
+        return data.optString("title",key)+"\nhttps://t.me/addstickers/"+key+"\n"+data.optString("count","—")+" / "+History.LIMIT+
             "\nОбновление · "+when+(data.has("pending")?"\nЕсть неподтверждённое добавление":"");
     }
     void forget(String key,String reason,Runnable next){
@@ -551,7 +542,7 @@ final class Panel {
             null,"Убрать запись",()->task("Удаляю запись…",()->{
                 save(Packs.without(sets,key));
                 return ()->{
-                    if(name.equals(key))choose("");
+                    session();
                     status.setText("Запись убрана из TT2TG");
                     if(next!=null)next.run();
                 };
@@ -575,56 +566,34 @@ final class Panel {
                 null,"Удалить для всех",()->task("Удаляю набор…",()->{
                     JSONObject remaining=Packs.without(sets,key);
                     if(stop||closed)return ()->{};
-                    try{target.confirm(bot(),name);}
+                    try{target.confirm(bot(),sets.has(key)?key:"");}
                     catch(Bot.Problem e){
                         if(e.issue==Bot.Issue.MISSING)return ()->missing(key);
                         return ()->ask("Удаление не подтверждено",e.getMessage()+
-                            "\nЗапись сохранена. Проверьте состав перед повтором.",null,"Обновить",()->sync(false,true));
+                            "\nЗапись сохранена. Проверьте состав перед повтором.",null,"Обновить",()->new PacksView(this).refresh(key,key.equals(name)?history:new History(sets.optJSONObject(key))));
                     }
                     try{save(remaining);}
                     catch(Exception e){
                         return ()->ask("Набор удалён в Telegram","Не удалось сохранить список. Уберите запись из TT2TG после перезапуска.",null,null,null);
                     }
-                    return ()->{choose("");status.setText("Набор удалён из Telegram и TT2TG");};
+                    return ()->{session();status.setText("Набор удалён из Telegram и TT2TG");};
                 }));
         });
     }
     void packMenu(){
-        LinearLayout p=column();
-        label(p,details(history.data,name),16);
-        ScrollView scroll=new ScrollView(a);scroll.addView(p);
-        AlertDialog d=Dark.menu(a).setView(scroll).setNegativeButton("Закрыть",null).create();
-        button(p,"Стикеры",()->{d.dismiss();new ServerView(this).show();}).setTextColor(PINK);
-        button(p,"Создать копию",()->{d.dismiss();new PacksView(this).create(name);});
-        button(p,"Обновить",()->{d.dismiss();sync(false,true);});
-        button(p,"Открыть в Telegram",()->{d.dismiss();link(name,false);});
-        if(history.needsReview()){
-            int n=history.reviews().size()+(history.data.has("pending")?1:0);
-            button(p,"Сверить вручную · "+n,()->{d.dismiss();new ServerView(this).review();});
-        }
-        button(p,"Выбрать новые",()->{d.dismiss();sync(true);});
-        button(p,"Скопировать ссылку",()->link(name,true));
-        for(Favourites f:all)if(history.legacy(f.id)){
-            button(p,"Сверить историю 0.3.0",()->{
-                d.dismiss();
-                List<Favourites> old=new ArrayList<>();
-                for(Favourites item:all)if(history.legacy(item.id))old.add(item);
-                ask("Сверить историю",name+"\nФайлов из старой истории · "+old.size()+
-                    ". TT2TG загрузит их в Telegram для сравнения без добавления в набор. Текущее выделение заменится. "+clipLabel(),
-                    null,"Сверить",()->{
-                        selected.clear();selected.addAll(old);filter="Все";apply();
-                        int mode=ClipPolicy.read(prefs);
-                        task("Сверяю историю…",()->{
-                            return audit(old,mode);
-                        });
-                    });
+        if(history==null){packs();return;}
+        Sheet s=new Sheet(this);new PacksView(this).actions(s,name);s.open();
+    }
+    void legacyAudit(){
+        List<Favourites> old=new ArrayList<>();
+        for(Favourites item:all)if(history.legacy(item.id))old.add(item);
+        ask("Сверить историю",name+"\nФайлов из старой истории · "+old.size()+
+            ". TT2TG загрузит их в Telegram для сравнения без добавления в набор. Текущее выделение заменится. "+clipLabel(),
+            null,"Сверить",()->{
+                selected.clear();selected.addAll(old);filter="Все";apply();
+                int mode=ClipPolicy.read(prefs);
+                task("Сверяю историю…",()->audit(old,mode));
             });
-            break;
-        }
-        String key=name;
-        button(p,"Убрать из TT2TG",()->{d.dismiss();forget(key,"",null);});
-        button(p,"Удалить из Telegram",()->{d.dismiss();deletePack(key);}).setTextColor(PINK);
-        d.show();
     }
     void packs(){
         if(!connected()){connect();return;}
@@ -644,7 +613,7 @@ final class Panel {
         else {
             if(editor==null)linkedPack=set;
             open(url);
-            grid.postDelayed(()->{if(set.equals(linkedPack))linkedPack=null;},3000);
+            grid.removeCallbacks(clearLink);grid.postDelayed(clearLink,3000);
         }
     }
     void sync(boolean select){sync(select,false);}
@@ -758,6 +727,14 @@ final class Panel {
         return new Transfer(bot(),h,owner,key,new Transfer.Hooks(){
             public void save()throws Exception{sets.put(key,h.data);Panel.this.save();}
             public boolean stop(){return stop||closed||Thread.currentThread().isInterrupted();}
+            public int reviewLimit(){return recovering?8:40;}
+            public long reviewMillis(){return recovering?3200:20000;}
+            public void remember(JSONObject job,byte[] media)throws Exception{
+                Favourites item=lookup.get(job.optString("id"));
+                if(item==null)return;
+                try{ReviewSource.remember(job,report.scope,item.key,media,gallery.library.files);}
+                catch(Exception e){report.count("Сверка · нет локальной копии");}
+            }
             public void progress(String phase,int i,int total){
                 ui(()->{
                     String progress=phase+(total==0?"…":" · "+i+" / "+total);
@@ -834,12 +811,16 @@ final class Panel {
     android.net.ConnectivityManager network;
     android.net.ConnectivityManager.NetworkCallback listener;
     long lastRecovery;
+    final Runnable networkCheck=()->checkNetwork();
+    void checkNetwork(){
+        if(!closed&&!busy&&dialog.getWindow().getDecorView().hasWindowFocus()&&System.currentTimeMillis()-lastRecovery>15000)recover();
+    }
     void watchNetwork(){
         try{
             network=a.getSystemService(android.net.ConnectivityManager.class);
             listener=new android.net.ConnectivityManager.NetworkCallback(){
                 public void onAvailable(android.net.Network n){
-                    ui(()->grid.postDelayed(()->{if(!closed&&!busy&&dialog.getWindow().getDecorView().hasWindowFocus()&&System.currentTimeMillis()-lastRecovery>15000)recover();},1500));
+                    ui(()->{grid.removeCallbacks(networkCheck);grid.postDelayed(networkCheck,1500);});
                 }
             };
             network.registerDefaultNetworkCallback(listener);
@@ -856,6 +837,7 @@ final class Panel {
                 !"draft".equals(data.optString("creation")))pending.add(key);
         }
         if(pending.isEmpty())return;
+        recovering=true;
         task("Обновляю наборы…",()->{
             Set<String> done=new HashSet<>();
             for(String key:pending){

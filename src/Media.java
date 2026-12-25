@@ -78,6 +78,7 @@ final class Media {
         Set<String> seen=new HashSet<>();
         URL source=StickerEndpoint.parse(address);
         for(int hops=0;hops<=3;hops++){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
             URL u=StickerEndpoint.parse(address);
             if(hops>0 && !StickerEndpoint.redirectAllowed(source,u))
                 throw new Report.Failure("Недопустимый адрес перенаправления");

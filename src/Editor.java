@@ -18,10 +18,12 @@ final class Editor {
     final Dialog window;
     final TextView heading,note,amount;
     final Button action,mode;
+    final List<String> displayed=new ArrayList<>();
+    final Numbers numbers=new Numbers();
     final Grid adapter=new Grid();
     final Previews previews;
     PackEdit.View base;
-    boolean sorting,selecting,returning;
+    boolean sorting,selecting,returning,accent;
 
     Editor(Panel p,String key,History h){
         this.p=p;this.key=key;this.h=h;
@@ -45,6 +47,7 @@ final class Editor {
         amount.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
         note=p.label(info,"",13);note.setTextColor(MUTED);note.setPadding(p.dp(12),0,0,0);
         grid=new GridView(p.a);grid.setNumColumns(4);grid.setAdapter(adapter);
+        grid.setRecyclerListener(v->previews.unbind((ImageView)((FrameLayout)v).getChildAt(0)));
         grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         grid.setOnItemClickListener((v,item,i,id)->{
             if(p.busy||sorting)return;
@@ -131,8 +134,15 @@ final class Editor {
         action.setText(sorting?"Сохранить":selecting?"Удалить · "+selected.size():"Порядок");
         boolean enabled=sorting?!order.equals(base.order):!selecting||!selected.isEmpty();
         action.setEnabled(enabled);action.setAlpha(enabled?1f:.5f);
-        style(action,sorting||selecting?PINK:GRAY,p.dp(12));
-        adapter.notifyDataSetChanged();
+        if(accent!=(sorting||selecting)){accent=!accent;style(action,accent?PINK:GRAY,p.dp(12));}
+        numbers.sync(sorting?order:selected,id->id);
+        if(!displayed.equals(order)){
+            displayed.clear();displayed.addAll(order);
+            p.report.refreshes++;adapter.notifyDataSetChanged();
+        }else for(int i=0;i<grid.getChildCount();i++){
+            FrameLayout box=(FrameLayout)grid.getChildAt(i);
+            if(Dark.badge((TextView)box.getChildAt(1),numbers.get(box.getTag()),true))p.report.badges++;
+        }
     }
     interface Command {String execute(PackEdit run)throws Exception;}
     void perform(Command command){perform(command,false);}
@@ -197,8 +207,10 @@ final class Editor {
             public Object getItem(int i){return p.all.get(i);}
             public long getItemId(int i){return i;}
             public View getView(int i,View old,ViewGroup parent){
-                ImageView v=new ImageView(p.a);v.setLayoutParams(new AbsListView.LayoutParams(-1,p.dp(76)));
+                ImageView v=(ImageView)old;
+                if(v==null){v=new ImageView(p.a);v.setLayoutParams(new AbsListView.LayoutParams(-1,p.dp(76)));}
                 Favourites f=p.all.get(i);
+                v.setTag(f);v.setImageDrawable(null);
                 Bitmap cached=p.gallery.library.thumbs.get(f.key);
                 if(cached!=null)v.setImageBitmap(cached);
                 else previews.local(v,f);
@@ -218,7 +230,8 @@ final class Editor {
         ImageView image=new ImageView(p.a);
         LinearLayout body=p.column();body.addView(image,-1,p.dp(280));
         p.label(body,base.rows.get(uid).optString("emoji"),21).setGravity(Gravity.CENTER);
-        Dark.menu(p.a).setView(body).setPositiveButton("Готово",null).show();
+        AlertDialog zoom=Dark.menu(p.a).setView(body).setPositiveButton("Готово",null).create();
+        zoom.setOnDismissListener(d->previews.unbind(image));zoom.show();
         previews.bind(image,base.rows.get(uid),true);
     }
     static void ask(Panel p,String title,int n,Runnable yes){
@@ -250,7 +263,7 @@ final class Editor {
             image.setContentDescription("Стикер "+(i+1)+" "+base.rows.get(uid).optString("emoji"));
             previews.bind(image,base.rows.get(uid),false);
             TextView badge=(TextView)box.getChildAt(1);
-            badge.setText(""+(i+1));badge.setVisibility(selected.contains(uid)||sorting?View.VISIBLE:View.GONE);
+            box.setTag(uid);Dark.badge(badge,numbers.get(uid),false);p.report.binds++;
             return box;
         }
     }

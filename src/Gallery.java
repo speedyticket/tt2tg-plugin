@@ -19,10 +19,14 @@ final class Gallery implements AbsListView.OnScrollListener {
     final Map<String,Integer> desired=new HashMap<>();
     final AtomicLong order=new AtomicLong();
     final Set<String> initial=new HashSet<>();
-    boolean scheduled,scrolling,covered;
+    boolean scheduled;
+    volatile boolean scrolling,covered;
+    long lastScroll;
+    final Set<String> visibleKeys=ConcurrentHashMap.newKeySet();
     volatile boolean autoplay;
     AlertDialog viewer;
     Future<?> preview;
+    volatile int previewId;
     final int maxAnimations;
     final Map<String,Integer> sizes=new HashMap<>();
     static final int MEMORY=10<<20;
@@ -44,10 +48,16 @@ final class Gallery implements AbsListView.OnScrollListener {
     }
     void close(){
         if(viewer!=null)viewer.dismiss();
-        pause();queue.shutdownNow();focus.shutdownNow();
+        releaseMotion();queue.shutdownNow();focus.shutdownNow();
     }
-    void reset(){pause();queue.getQueue().clear();pending.clear();failed.clear();noMotion.clear();initial.clear();schedule();}
+    void reset(){releaseMotion();visibleKeys.clear();queue.getQueue().clear();pending.clear();failed.clear();noMotion.clear();initial.clear();schedule();}
     void pause(){
+        for(int i=0;i<grid.getChildCount();i++){
+            Drawable d=((ImageView)((FrameLayout)grid.getChildAt(i)).getChildAt(0)).getDrawable();
+            if(d instanceof Animatable)((Animatable)d).stop();
+        }
+    }
+    void releaseMotion(){
         for(int i=0;i<grid.getChildCount();i++)stop((FrameLayout)grid.getChildAt(i));
         sizes.clear();
     }
@@ -60,17 +70,25 @@ final class Gallery implements AbsListView.OnScrollListener {
         }
     }
     public void onScrollStateChanged(AbsListView v,int state){
-        scrolling=state!=SCROLL_STATE_IDLE;
+        scrolling=state!=SCROLL_STATE_IDLE;lastScroll=0;
         if(scrolling)pause();
         schedule();
     }
-    public void onScroll(AbsListView v,int first,int count,int total){schedule();}
+    public void onScroll(AbsListView v,int first,int count,int total){
+        if(scrolling){
+            long now=android.os.SystemClock.uptimeMillis();
+            if(lastScroll!=0&&now>lastScroll){p.report.scrolls++;if(now-lastScroll>32)p.report.gaps++;}
+            lastScroll=now;
+        }
+        schedule();
+    }
     void schedule(){
         if(scheduled||p.closed)return;
         scheduled=true;
         grid.postOnAnimation(()->{scheduled=false;if(!p.closed)plan();});
     }
     void bind(FrameLayout box,Favourites f){
+        if(box.getTag()==f&&((ImageView)box.getChildAt(0)).getDrawable()!=null){schedule();return;}
         if(box.getTag()!=f){
             stop(box);box.setTag(f);((ImageView)box.getChildAt(0)).setImageDrawable(null);
         }
@@ -96,13 +114,18 @@ final class Gallery implements AbsListView.OnScrollListener {
     }
     void plan(){
         int first=grid.getFirstVisiblePosition(),last=grid.getLastVisiblePosition();
-        if(first<0||last<first||grid.getChildCount()==0)return;
+        visibleKeys.clear();
+        if(first<0||last<first||grid.getChildCount()==0){
+            for(Object job:queue.getQueue().toArray())if(queue.remove((Job)job))pending.remove(((Job)job).id);
+            return;
+        }
         boolean measuring=p.report.screenMs<0 && initial.isEmpty();
         desired.clear();
         int start=Math.max(0,first-(scrolling?0:4)),end=Math.min(p.shown.size(),last+(scrolling?1:9));
         for(int i=start;i<end;i++){
             Favourites f=p.shown.get(i);
             boolean on=i>=first&&i<=last;
+            if(on)visibleKeys.add(f.key);
             if(on&&measuring)initial.add(f.key);
             desired.put(f.key,on?1:3);
         }
@@ -113,11 +136,13 @@ final class Gallery implements AbsListView.OnScrollListener {
                     (j.motion && (want!=1||scrolling||covered||!autoplay))) && queue.remove(j))
                 pending.remove(j.id);
         }
-        for(int i=start;i<end;i++){
+        // Reserve slots before dispatch. Include queued and running decoders until the UI takes ownership.
+        int slots=maxAnimations-sizes.size();
+        for(String id:pending)if(id.endsWith("m"))slots--;
+        for(int i=Math.max(first,start);i<end&&i<=last;i++){
             Favourites f=p.shown.get(i);
             Bitmap b=library.thumbs.get(f.key);
             if(b==null&&!failed.contains(f.key))enqueue(f,desired.get(f.key),false);
-            if(i<first||i>last)continue;
             String kind=library.kinds.get(f.key);
             if(kind!=null)p.formats.put(f.id,kind);
             FrameLayout box=visible(f);
@@ -126,17 +151,26 @@ final class Gallery implements AbsListView.OnScrollListener {
                 if(img.getDrawable()==null)show(box,f,b);
                 if(p.report.firstMs<0)p.report.firstMs=Report.ms(p.report.start);
                 initial.remove(f.key);
+                if(autoplay&&!scrolling&&!covered&&img.getDrawable() instanceof Animatable){
+                    Animatable anim=(Animatable)img.getDrawable();
+                    if(!anim.isRunning())anim.start();
+                }
                 if(autoplay&&!scrolling&&!covered&&!noMotion.contains(f.key)&&!sizes.containsKey(f.key)
-                    &&(kind==null||"Анимация".equals(kind)&&sizes.size()<maxAnimations))
-                    enqueue(f,2,true);
+                    &&slots>0&&!pending.contains(f.key+"m")&&(kind==null||"Анимация".equals(kind))){
+                    enqueue(f,2,true);slots--;
+                }
             }
+        }
+        for(int i=start;i<end;i++){
+            if(i>=first&&i<=last)continue;
+            Favourites f=p.shown.get(i);
+            if(library.thumbs.get(f.key)==null&&!failed.contains(f.key))enqueue(f,3,false);
         }
         if(p.report.screenMs<0 && initial.isEmpty() && p.report.firstMs>=0)
             p.report.screenMs=Report.ms(p.report.start);
     }
     void enqueue(Favourites f,int priority,boolean motion){
-        Job job=new Job(f,priority,motion);
-        if(pending.add(job.id))queue.execute(job);
+        if(pending.add(f.key+(motion?"m":"t")))queue.execute(new Job(f,priority,motion));
     }
     final class Job implements Runnable,Comparable<Job>{
         final long sequence=order.incrementAndGet();
@@ -162,11 +196,14 @@ final class Gallery implements AbsListView.OnScrollListener {
                 }else{
                     byte[] data=library.original(f,report);
                     boolean animated=Media.moving(data);
-                    Drawable drawable=animated && autoplay && data.length<=4<<20 &&
+                    boolean eligible=autoplay&&!scrolling&&!covered&&visibleKeys.contains(f.key)&&p.report==report&&!p.closed;
+                    if(eligible&&animated)report.decoded(f.key+"m");
+                    Drawable drawable=animated && eligible && data.length<=4<<20 &&
                         ("gif".equals(Media.type(data))||"webp".equals(Media.type(data)))?decode(data,180):null;
                     p.ui(()->{
                         if(p.report!=report)return;
-                        pending.remove(id);p.formats.put(f.id,animated?"Анимация":"Статика");
+                        pending.remove(id);schedule();if(!eligible)return;
+                        p.formats.put(f.id,animated?"Анимация":"Статика");
                         FrameLayout box=visible(f);
                         if(!animated || !(drawable instanceof AnimatedImageDrawable)){
                             if(autoplay)noMotion.add(f.key);
@@ -174,7 +211,7 @@ final class Gallery implements AbsListView.OnScrollListener {
                         }
                         if(box==null||scrolling||covered||!autoplay||sizes.size()>=maxAnimations)return;
                         int used=0;for(int n:sizes.values())used+=n;
-                        if(used+data.length>MEMORY)return;
+                        if(used+data.length>MEMORY){noMotion.add(f.key);return;}
                         ImageView img=(ImageView)box.getChildAt(0);
                         sizes.put(f.key,data.length);img.setImageDrawable(drawable);play(drawable);
                     });
@@ -183,7 +220,7 @@ final class Gallery implements AbsListView.OnScrollListener {
                 p.ui(()->{
                     if(report!=p.report)return;
                     pending.remove(id);
-                    if(motion){noMotion.add(f.key);report.count("Анимация · "+Report.reason(ex));return;}
+                    if(motion){noMotion.add(f.key);schedule();report.count("Анимация · "+Report.reason(ex));return;}
                     report.image(f.id,false);failed.add(f.key);FrameLayout box=visible(f);
                     if(box!=null)show(box,f,null);
                     if(failed.size()==1)p.status.setText(Report.reason(ex)+" · Диагностика");
@@ -215,14 +252,15 @@ final class Gallery implements AbsListView.OnScrollListener {
         dialog.setOnDismissListener(d->{
             if(image.getDrawable() instanceof Animatable)((Animatable)image.getDrawable()).stop();
             image.setImageDrawable(null);
-            if(viewer==dialog){viewer=null;if(preview!=null)preview.cancel(false);}
+            if(viewer==dialog){viewer=null;previewId++;if(preview!=null)preview.cancel(false);}
         });
         dialog.show();
         image.postOnAnimation(()->report.previewMs=Report.ms(start));
+        int token=++previewId;
         preview=focus.submit(()->{
             try{
                 byte[] raw=library.original(f,report);
-                if(Thread.currentThread().isInterrupted())return;
+                if(token!=previewId||Thread.currentThread().isInterrupted())return;
                 String type=Media.type(raw);
                 Drawable d=type.equals("mp4")||type.equals("webm")?
                     new BitmapDrawable(p.a.getResources(),Media.tile(raw)):decode(raw,680);

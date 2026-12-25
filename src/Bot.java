@@ -146,8 +146,8 @@ class Bot {
             stage="подготовка";
             c=open(method);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);
-            c.setRequestMethod("POST");c.setDoOutput(true);c.setConnectTimeout(12000);
-            c.setReadTimeout(media==null?20000:45000);
+            c.setRequestMethod("POST");c.setDoOutput(true);c.setConnectTimeout(timeout(12000));
+            c.setReadTimeout(timeout(media==null?20000:45000));
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("Accept-Encoding","identity");
             ByteArrayOutputStream body=new ByteArrayOutputStream();
@@ -224,6 +224,21 @@ class Bot {
         return (HttpsURLConnection)new URL("https://api.telegram.org/file/bot"+secret+"/"+path).openConnection();
     }
     // A reference obtained from Telegram is resolved only on the Bot API host.
+    // Limit only the current read-only comparison. Never shorten an export or another worker's request.
+    private final ThreadLocal<Long> reviewDeadline=new ThreadLocal<>();
+    private int timeout(int normal)throws Problem{
+        Long deadline=reviewDeadline.get();
+        if(deadline==null)return normal;
+        long ms=(deadline-System.nanoTime())/1000000;
+        if(ms<=0||Thread.currentThread().isInterrupted())throw new Problem(0,"Сверка отложена");
+        return (int)Math.min(normal,ms);
+    }
+    byte[] reviewBytes(String file,String unique,long millis)throws Exception{
+        if(millis>=60000)return stickerBytes(file,unique);
+        reviewDeadline.set(System.nanoTime()+millis*1000000L);
+        try{return stickerBytes(file,unique);}
+        finally{reviewDeadline.remove();}
+    }
     byte[] stickerBytes(String file,String unique)throws Exception{
         return downloadSticker(file,unique,false);
     }
@@ -237,8 +252,9 @@ class Bot {
             throw new Problem(0,"getFile · недопустимый путь или размер");
         HttpsURLConnection c=null;
         try{
+            if(Thread.currentThread().isInterrupted())throw new Problem(0,"Остановлено");
             c=openFile(path);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
-            c.setConnectTimeout(12000);c.setReadTimeout(20000);
+            c.setConnectTimeout(timeout(12000));c.setReadTimeout(timeout(20000));
             c.setRequestProperty("Accept-Encoding","identity");
             int status=c.getResponseCode();
             if(status!=200)throw new Problem(status,"Сверка файла · HTTP "+status);

@@ -51,6 +51,7 @@ final class Library implements ComponentCallbacks2 {
     Bitmap tile(Favourites f,Report r)throws Exception{
         Bitmap b=memory(f,r);
         if(b!=null)return b;
+        r.decoded(f.key);
         String key=f.key+".tile";
         byte[] tile=files.read(key);
         if(tile!=null){

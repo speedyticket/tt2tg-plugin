@@ -7,7 +7,11 @@ import org.json.*;
 final class PackEdit {
     final Transfer transfer;
     View current;
-    PackEdit(Transfer transfer){this.transfer=transfer;}
+    PackEdit(Transfer transfer){
+        this.transfer=transfer;
+        // Opening or editing one pack should not download unrelated historical comparisons.
+        transfer.checks.freshOnly=true;
+    }
     static Bot.Problem conflict(){return new Bot.Problem(0,"Набор изменился. Проверьте обновлённый список");}
 
     static final class View {
@@ -185,6 +189,10 @@ final class PackEdit {
         if(transfer.hooks.stop()||transfer.blocked())throw new Bot.Problem(0,"Замена остановлена");
         transfer.data.put("review:"+source,Bot.args("id",source,"hash",hash,"unique",uid,"file",file,
             "sentHash",Media.hash(bytes),"previous",transfer.h.snapshot(),"before",transfer.h.count,"format",format));
+        transfer.checks.fresh.add(source);
+        JSONObject op=transfer.h.review(source);
+        if("static".equals(format))op.put("pixels",Media.pixelHash(bytes));
+        transfer.hooks.remember(op,bytes);
         Bot.Problem error=null;
         try{call("replaceStickerInSet",fields);}
         catch(Bot.Problem e){
