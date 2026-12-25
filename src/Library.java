@@ -26,18 +26,6 @@ final class Library implements ComponentCallbacks2 {
     void release(){app.unregisterComponentCallbacks(this);onLowMemory();}
     void clear(){files.clear();thumbs.evictAll();kinds.evictAll();}
 
-    // Resolve only the current account id. Never save or report its raw value.
-    static String account(ClassLoader loader,Report report){
-        try{
-            Object service=loader.loadClass("X.036Y").getMethod("LJFF").invoke(null);
-            Object id=loader.loadClass("com.ss.android.ugc.aweme.IAccountUserService")
-                .getMethod("getCurUserId").invoke(service);
-            if(id instanceof String && ((String)id).matches("[1-9][0-9]{0,23}"))
-                return Media.hash(("tt2tg:"+id).getBytes("UTF-8"));
-        }catch(Exception|LinkageError ignored){}
-        report.count("Кэш только в текущем окне");
-        return "";
-    }
     byte[] original(Favourites f,Report r)throws Exception{
         byte[] raw=files.original(f.key+".raw",r,()->Media.download(f,r));
         kinds.put(f.key,Media.moving(raw)?"Анимация":"Статика");

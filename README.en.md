@@ -4,7 +4,7 @@
 
 TT2TG is an Android plugin for moving your favourite TikTok MC stickers to Telegram. Save the original files to your phone, create a sticker pack or add to an existing one.
 
-**[Download TT2TG.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG.mtp)** · [User guide](GUIDE.en.md) · [All releases](https://github.com/speedyticket/tt2tg-plugin/releases)
+**[Download for TikTok 48.3.3](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-48.3.3.mtp)** · [User guide](GUIDE.en.md) · [All releases](https://github.com/speedyticket/tt2tg-plugin/releases)
 
 ## Features
 
@@ -19,10 +19,17 @@ TT2TG runs directly on your phone. You don’t need a computer or a server of yo
 
 ## Install and get started
 
-Requires Android 10 or later and TikTok MC 1.0.6 Beta based on TikTok 47.9.3 with Plugin API 3. The official TikTok app cannot load this plugin. The plugin interface is in Russian.
+Requires Android 10 or later and a public build of TikTok MC with Plugin API 3. The official TikTok app cannot load plugins. The plugin interface is in Russian.
+
+| TikTok MC | TikTok | Download |
+| --- | --- | --- |
+| 2.0.0 | 48.3.3 | [TT2TG-48.3.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-48.3.3.mtp) |
+| 1.0.6 Beta | 47.9.3 | [TT2TG-47.9.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-47.9.3.mtp) |
+
+Match the file to your exact TikTok version. Both APKs passed interface checks. The update to 48.3.3 still needs on-device verification.
 
 1. In TikTok MC, go to **Settings and privacy → Mod settings → Plugins → Install plugin**.
-2. Select the downloaded `TT2TG.mtp` file, enable the plugin and restart TikTok. Keep your app data when upgrading.
+2. Select the downloaded `.mtp` file, enable the plugin and restart TikTok. Keep your app data when upgrading.
 3. Open **TT2TG** in the plugins menu. If stickers are missing, open your favourites in the emoji panel in Messages, scroll through them and refresh TT2TG. The plugin can only read pages TikTok has loaded.
 4. Select stickers in the order you want. Tap the down arrow to save the originals to **Downloads → TT2TG**. This works without Telegram.
 

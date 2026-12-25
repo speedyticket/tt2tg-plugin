@@ -37,6 +37,7 @@ public class Check {
         return result;
     }
     public static void main(String[] args)throws Exception{
+        CompatibilityCheck.run();
         NetworkCheck.run();
         BotCheck.run();
         ExportCheck.run();
@@ -47,7 +48,7 @@ public class Check {
         CacheCheck.run();
         List<Item> input=new ArrayList<>();
         for(long i=1;i<=1500;i++){Item item=new Item();item.stickerBase.id=i;input.add(item);input.add(item);}
-        List<Favourites> rows=Favourites.parse(input);
+        List<Favourites> rows=StickerModels.parse(input);
         assert rows.size()==1500 && rows.get(1499).id.equals("1500");
         assert rows.get(0).urls.get(0).endsWith("original") && rows.get(0).previews.get(0).endsWith("small");
         assert !Favourites.safe("https://evil.tiktokcdn.com.invalid/");

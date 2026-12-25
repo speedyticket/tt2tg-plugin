@@ -11,21 +11,25 @@ public final class Main extends Plugin {
     Library library;
     @Override public void onStart(Context context) {
         active = true;
-        host().addSettingsRow("TT2TG", "Избранные стикеры · 0.5.1", () -> {
+        host().addSettingsRow("TT2TG", "Избранные стикеры · "+Release.VERSION, this::open);
+    }
+    private void open(){
+        if(!active)return;
+        try{
             android.app.Activity a = host().screen();
             if (active && a != null) a.runOnUiThread(() -> {
-                if (!active || a.isFinishing()) return;
+                if (!active || a.isFinishing() || a.isDestroyed()) return;
                 try {
                     if(panel!=null) panel.close();
                     if(library==null)library=new Library(a);
                     panel=new Panel(this,a,host().prefs());
                     panel.show();
-                } catch(Exception ignored){
+                } catch(Exception|LinkageError ignored){
                     if(panel!=null)panel.close();
                     android.widget.Toast.makeText(a,"Не удалось открыть TT2TG",0).show();
                 }
             });
-        });
+        }catch(Exception|LinkageError ignored){/* Host screen is no longer available. */}
     }
     @Override public void onStop(){
         active=false;bot=null;telegram.clear();

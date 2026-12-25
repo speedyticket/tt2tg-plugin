@@ -3,24 +3,23 @@ package dev.tt2tg;
 import android.net.Uri;
 import java.lang.reflect.*;
 
-// 47.9.3 Fresco encoded disk cache. No directory enumeration or network fetch.
-// Use the same encoded key factory as X.05Mv.LJIILLIIL, not the bitmap key.
+// Optional encoded cache lookup by exact media URL. HTTPS remains independent.
 final class StickerCache {
     private final Object pipeline,factory;
     private final Object[] stores;
     private final Method request,key,contains,read,size,copy,close;
 
-    StickerCache(ClassLoader loader)throws Exception{
-        Class<?> pipe=loader.loadClass("X.05Mv");
+    StickerCache(ClassLoader loader,TikTok target)throws Exception{
+        Class<?> pipe=loader.loadClass(target.pipeline);
         Class<?> req=loader.loadClass("com.facebook.imagepipeline.request.ImageRequest");
-        Class<?> cache=loader.loadClass("X.05Ui");
-        Class<?> id=loader.loadClass("X.07Mm");
-        Class<?> bytes=loader.loadClass("X.09na");
-        pipeline=loader.loadClass("X.05jG").getMethod("LIZ").invoke(null);
+        Class<?> cache=loader.loadClass(target.store);
+        Class<?> id=loader.loadClass(target.key);
+        Class<?> bytes=loader.loadClass(target.buffer);
+        pipeline=loader.loadClass(target.fresco).getMethod("LIZ").invoke(null);
         factory=pipe.getField("LJIIJJI").get(pipeline);
         stores=new Object[]{pipe.getField("LJIIIIZZ").get(pipeline),pipe.getField("LJIIIZ").get(pipeline)};
         request=req.getMethod("LIZ",Uri.class);
-        key=loader.loadClass("X.05G4").getMethod("LIZJ",req,Object.class);
+        key=loader.loadClass(target.factory).getMethod(target.encoded,req,Object.class);
         contains=cache.getMethod("LJFF",id);
         read=cache.getMethod("LJIIIIZZ",id);
         size=bytes.getMethod("size");

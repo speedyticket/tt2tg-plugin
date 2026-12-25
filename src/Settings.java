@@ -94,7 +94,7 @@ final class Settings {
         s.item(LOG,"Диагностика",()->s.exit(p::diagnose));
         s.link(USER,"Локальные данные",this::data);
         s.divider();
-        s.item(INFO,"TT2TG","0.5.1",false,null);
+        s.item(INFO,"TT2TG",Release.VERSION,false,null);
     }
     void storage(){
         s.page("Хранилище и кэш",null);

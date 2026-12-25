@@ -4,7 +4,7 @@
 
 Плагин для Android, который переносит избранные стикеры из TikTok MC в Telegram. Можно сохранить оригиналы на телефон, создать стикерпак или пополнить существующий.
 
-**[Скачать TT2TG.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG.mtp)** · [Руководство](GUIDE.ru.md) · [Все версии](https://github.com/speedyticket/tt2tg-plugin/releases)
+**[Скачать для TikTok 48.3.3](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-48.3.3.mtp)** · [Руководство](GUIDE.ru.md) · [Все версии](https://github.com/speedyticket/tt2tg-plugin/releases)
 
 ## Возможности
 
@@ -20,10 +20,17 @@
 
 ## Установка и первый запуск
 
-Для Android 10 и новее, TikTok MC 1.0.6 Beta на базе TikTok 47.9.3 с Plugin API 3. В официальном приложении TikTok установить плагин нельзя.
+Требуются Android 10 или новее и публичная сборка TikTok MC с Plugin API 3. Официальное приложение TikTok плагины не загружает.
+
+| TikTok MC | TikTok | Файл |
+| --- | --- | --- |
+| 2.0.0 | 48.3.3 | [TT2TG-48.3.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-48.3.3.mtp) |
+| 1.0.6 Beta | 47.9.3 | [TT2TG-47.9.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-47.9.3.mtp) |
+
+Выберите файл по точной версии TikTok. Для обеих сборок проверены интерфейсы APK. Работу на телефоне после обновления до 48.3.3 ещё предстоит подтвердить.
 
 1. В TikTok MC откройте **Настройки и конфиденциальность → Настройки мода → Плагины → Установить плагин**.
-2. Выберите скачанный файл `TT2TG.mtp`, включите плагин и перезапустите TikTok. При обновлении сохраните данные приложения.
+2. Выберите скачанный файл `.mtp`, включите плагин и перезапустите TikTok. При обновлении сохраните данные приложения.
 3. Откройте **TT2TG** в меню плагинов. Если видны не все стикеры, откройте избранное в панели эмодзи в сообщениях, прокрутите список и обновите его в TT2TG. Плагину доступны только загруженные страницы.
 4. Выберите стикеры в нужном порядке. Чтобы сохранить оригиналы в папку **Загрузки → TT2TG**, нажмите стрелку вниз. Для этого Telegram не нужен.
 

@@ -31,10 +31,31 @@ foreach ($name in $hashes.Keys) {
 }
 $b = "build/$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force "$b/api","$b/app","$b/dex",dist | Out-Null
+$manifest = Get-Content -Raw -Encoding utf8 manifest.json | ConvertFrom-Json
+$targets = @(Import-Csv targets.csv)
+$versions = @($targets.version | Sort-Object -Unique)
+if ($manifest.id -cne 'speedyticket.tt2tg' -or $manifest.entry -cne 'dev.tt2tg.Main' -or
+    $manifest.min_api -ne 3 -or $manifest.version -notmatch '^\d+\.\d+\.\d+$' -or
+    $versions.Count -ne $targets.Count -or $manifest.tiktok -notin $versions) { throw 'Invalid release manifest or targets' }
+$constructors = foreach ($target in $targets) {
+    $values = @($target.version,$target.provider,$target.accessor,$target.repository,$target.flow,$target.state,
+        $target.account,$target.fresco,$target.pipeline,$target.store,$target.key,$target.buffer,$target.factory,$target.encoded)
+    if ($target.version -notmatch '^\d+\.\d+\.\d+$' -or ($values[1..13] -notmatch '^[A-Za-z0-9_]+$') -or $values -contains $null) {
+        throw 'Invalid adapter profile'
+    }
+    'new TikTok("' + ($values -join '","') + '")'
+}
+@"
+package dev.tt2tg;
+final class Release {
+    static final String VERSION="$($manifest.version)";
+    static final TikTok[] TARGETS={ $($constructors -join ', ') };
+}
+"@ | Set-Content -Encoding utf8NoBOM "$b/Release.java"
 $platform = '.tools/android35.jar'
 $flags = @('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-g:none')
 Invoke-JdkTool javac ($flags + @('-classpath',$platform,'-d',"$b/api") + (Get-ChildItem api/*.java).FullName)
-Invoke-JdkTool javac ($flags + @('-classpath',"$platform;$b/api",'-d',"$b/app") + (Get-ChildItem src/*.java).FullName)
+Invoke-JdkTool javac ($flags + @('-classpath',"$platform;$b/api",'-d',"$b/app","$b/Release.java") + (Get-ChildItem src/*.java).FullName)
 if ($Test) {
     $cp = "$b/app;$b/api;.tools/json.jar;$platform"
     Invoke-JdkTool javac (@('-encoding','UTF-8','-cp',$cp,'-d',"$b/test") + (Get-ChildItem checks/*.java).FullName)
@@ -46,16 +67,25 @@ if ($Test) {
 Invoke-JdkTool java (@('-cp','.tools/d8.jar','com.android.tools.r8.D8','--release','--min-api','29','--lib',$platform,'--classpath',"$b/api",'--output',"$b/dex") + (Get-ChildItem "$b/app" -Recurse -Filter *.class | Sort-Object FullName).FullName)
 if ((Get-ChildItem "$b/dex" -Filter *.dex).Count -ne 1) {throw 'Expected one dex'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [IO.Compression.ZipFile]::Open("$PWD/$b/TT2TG.mtp",'Create')
-try {
-    foreach ($pair in @(@('manifest.json',65536),@("$b/dex/classes.dex",16777216),@('icon.png',1048576))) {
-        $file = Get-Item $pair[0]
-        if ($file.Length -gt $pair[1]) {throw 'Oversized entry'}
-        $entry = $zip.CreateEntry($file.Name)
-        $entry.LastWriteTime = [DateTimeOffset]::Parse('2025-01-01T00:00:00Z')
-        $stream = $entry.Open()
-        try { $stream.Write([IO.File]::ReadAllBytes($file.FullName),0,$file.Length) } finally { $stream.Dispose() }
-    }
-} finally { $zip.Dispose() }
-Copy-Item "$b/TT2TG.mtp" dist/TT2TG.mtp -Force
-Get-FileHash dist/TT2TG.mtp | Select-Object -ExpandProperty Hash
+$defaultVersion = $manifest.tiktok
+foreach ($version in $versions) {
+    $folder = New-Item -ItemType Directory "$b/$version"
+    $manifest.tiktok = $version
+    $manifest | ConvertTo-Json | Set-Content -Encoding utf8NoBOM "$folder/manifest.json"
+    $fileName = "TT2TG-$version.mtp"
+    $zip = [IO.Compression.ZipFile]::Open("$PWD/$b/$fileName",'Create')
+    try {
+        foreach ($pair in @(@("$folder/manifest.json",65536),@("$b/dex/classes.dex",16777216),@('icon.png',1048576))) {
+            $file = Get-Item $pair[0]
+            if ($file.Length -gt $pair[1]) {throw 'Oversized entry'}
+            $entry = $zip.CreateEntry($file.Name)
+            $entry.LastWriteTime = [DateTimeOffset]::Parse('2025-01-01T00:00:00Z')
+            $stream = $entry.Open()
+            try { $stream.Write([IO.File]::ReadAllBytes($file.FullName),0,$file.Length) } finally { $stream.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+    Copy-Item "$b/$fileName" "dist/$fileName" -Force
+    Get-FileHash "dist/$fileName" | Select-Object Path,Hash
+}
+# Preserve the existing latest/download/TT2TG.mtp link for the primary build.
+Copy-Item "dist/TT2TG-$defaultVersion.mtp" dist/TT2TG.mtp -Force

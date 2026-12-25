@@ -9,7 +9,7 @@ if(!$jdk){$jdk=$env:JAVA_HOME}
 if($LASTEXITCODE){throw 'Color encode failed'}
 & $FFmpeg -v error -y -f lavfi -i "nullsrc=s=512x256:r=10:d=1,geq=lum='if(lt(X,256),0,255)':cb=128:cr=128" -c:v libvpx-vp9 -lossless 1 "$b/alpha.ivf"
 if($LASTEXITCODE){throw 'Alpha encode failed'}
-& "$jdk/bin/java.exe" -ea -cp "$b/test;$b/app;.tools/json.jar;.tools/android35.jar" dev.tt2tg.Check "$b/color.ivf" "$b/alpha.ivf" "$b/test.webm"
+& "$jdk/bin/java.exe" -ea -cp "$b/test;$b/app;$b/api;.tools/json.jar;.tools/android35.jar" dev.tt2tg.Check "$b/color.ivf" "$b/alpha.ivf" "$b/test.webm"
 if($LASTEXITCODE){throw 'Mux failed'}
 & $FFmpeg -v error -y -c:v libvpx-vp9 -i "$b/test.webm" -vf alphaextract -pix_fmt gray -f rawvideo "$b/alpha.raw"
 if($LASTEXITCODE){throw 'Decode failed'}

@@ -41,7 +41,7 @@ final class NetworkCheck {
         List<RegionalItem> items=new ArrayList<>();
         for(int i=1;i<=49;i++)items.add(new RegionalItem(i));
         Report report=new Report();
-        List<Favourites> rows=Favourites.parse(items,report);
+        List<Favourites> rows=StickerModels.parse(items,report);
         assert rows.size()==49;
         List<String> hits=new ArrayList<>();
         Media.Connect fake=u->{

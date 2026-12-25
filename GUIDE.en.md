@@ -2,17 +2,23 @@
 
 # TT2TG on your phone
 
-For TikTok MC 1.0.6 Beta, TikTok 47.9.3, API 3 and Android 10 or newer. Install 0.5.1 over 0.5.0 and restart TikTok. Keep your existing installation and app data. The plugin interface is in Russian.
+For Android 10 or later and public builds of TikTok MC with Plugin API 3. Install 0.5.2 over 0.5.0 or 0.5.1 and restart TikTok. Keep the existing plugin and app data. The interface is in Russian.
 
 ## First test without Telegram
 
-1. Save [TT2TG.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG.mtp) to your phone. Leave it packed.
+1. Download [TT2TG-48.3.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-48.3.3.mtp) for TikTok MC 2.0.0 or [TT2TG-47.9.3.mtp](https://github.com/speedyticket/tt2tg-plugin/releases/latest/download/TT2TG-47.9.3.mtp) for MC 1.0.6 Beta. The unversioned `TT2TG.mtp` is identical to the 48.3.3 package. Leave the file packed.
 2. In TikTok, open **Settings and privacy → Mod settings → Plugins → Install plugin**. Choose the file, check the name and enable TT2TG. Restart TikTok if prompted.
 3. In messages open the emoji panel, switch to ⭐ and scroll through your favourites. Avoid tapping stickers in the chat.
 4. Return to **Plugins**. Open the **TT2TG** row near the bottom and tap the circular arrow. The plugin shows the part of the list TikTok has loaded. Scroll ⭐ again if needed.
 5. Long press an item to preview it. Tap to select it in TT2TG, then tap the down arrow. Check the original under **Downloads → TT2TG**, including motion and transparency. Tap multiple items in order or use **Выбрать все** to select all items in the current filter.
 
 If thumbnails stay blank or show an error, scroll the grid, long press one sticker and open **Settings → Advanced → Diagnostics → Copy** (gear → **Дополнительно → Диагностика → Скопировать**). Copy the report before refreshing. A line containing **попытка HTTPS** means a network request was attempted. An HTTP status means the server responded. The report contains counters, sizes, statuses and error categories. Never share messages, tokens or media links. If incompatible, disable TT2TG and restart TikTok.
+
+## After updating TikTok MC
+
+The message `written for TikTok …` means the loader stopped the plugin because the versions differ. Use **Install plugin** to update in place. Long-pressing removes the plugin. Check the toggle and restart TikTok.
+
+If TT2TG opens without favourites, check your packs and Telegram connection. Open favourites in Messages, return and refresh. If the problem persists, open **Settings → Дополнительно → Диагностика**. Keep the lines showing TikTok version, API, profile, read stage and cache status. Leave your history intact.
 
 ## Cache and animations
 

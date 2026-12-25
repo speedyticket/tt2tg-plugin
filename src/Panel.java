@@ -29,7 +29,7 @@ final class Panel {
     volatile Report report=new Report();
     final ExecutorService classifier=Executors.newSingleThreadExecutor();
     volatile int scanId;
-    final TextView status,count;
+    final TextView status,count,unavailable;
     final GridView grid;
     final Button cancel,send,toggle;
     final Map<String,Button> chips=new LinkedHashMap<>();
@@ -119,6 +119,10 @@ final class Panel {
         });
         grid.setOnItemLongClickListener((v,item,pos,id)->{if(!busy)gallery.preview(shown.get(pos));return true;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        unavailable=label(root,"",15);unavailable.setTextColor(MUTED);
+        unavailable.setGravity(Gravity.CENTER);unavailable.setVisibility(View.GONE);
+        unavailable.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
+        unavailable.setOnClickListener(v->{if(!busy)diagnose();});
         status=label(root,"",13);status.setTextColor(MUTED);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setVisibility(View.GONE);
         status.setOnClickListener(v->{if(!busy)diagnose();});
         status.addTextChangedListener(new android.text.TextWatcher(){
@@ -254,12 +258,8 @@ final class Panel {
     void refresh(){
         task("Читаю избранное…",()->{
             Report snapshot=new Report();snapshot.resumeAt=report.resumeAt;
-            List<Favourites> list;
-            try {list=Favourites.read(a.getApplicationContext().getClassLoader(),snapshot);}
-            catch(Exception|LinkageError ex){
-                snapshot.count(Report.reason(ex));
-                return ()->{status.setText("Нет доступа к избранному · проверьте версию 47.9.3 и откройте ⭐");recover();};
-            }
+            List<Favourites> list=TikTok.read(a,snapshot);
+            if(savedSets==null)snapshot.count("История не читается · запись отключена");
             snapshot.listMs=Report.ms(snapshot.start);
             Map<String,Favourites> byId=new HashMap<>();
             Map<String,String> ready=new HashMap<>();
@@ -276,10 +276,16 @@ final class Panel {
                     if(byId.containsKey(old.id))selected.add(byId.get(old.id));
                 }
                 snapshot.repeat=repeat;snapshot.openMs=openMs;report=snapshot;scanId++;gallery.reset();
+                // A failed refresh must not expose another account's old cells or discard pack data.
+                grid.setVisibility(snapshot.available?View.VISIBLE:View.GONE);
+                unavailable.setVisibility(snapshot.available?View.GONE:View.VISIBLE);
+                if(!snapshot.available)unavailable.setText("Избранное TikTok недоступно\n"+
+                    (snapshot.profile?"Откройте избранное в TikTok и обновите список.":"Проверьте версию плагина для TikTok.")+
+                    "\n\nНаборы и настройки доступны.\nНажмите для диагностики");
                 all.clear();all.addAll(list);
                 formats.clear();formats.putAll(ready);apply();
                 if(pos>=0&&pos<list.size())grid.setSelectionFromTop(pos,top);
-                status.setText(list.isEmpty()?"Откройте ⭐ в TikTok, прокрутите и вернитесь":"");
+                status.setText(snapshot.available&&list.isEmpty()?"Откройте ⭐ в TikTok, прокрутите и вернитесь":"");
                 recover();
             };
         });
@@ -396,19 +402,16 @@ final class Panel {
     void session(){
         int position=grid.getFirstVisiblePosition();
         int top=grid.getChildCount()==0?0:grid.getChildAt(0).getTop();
-        owner=prefs.getLong("owner",0);
-        scope="sets."+prefs.getLong("bot",0)+"."+owner;
-        savedSets=prefs.getString(scope,"{}");
-        try{sets=new JSONObject(savedSets);}catch(Exception e){sets=new JSONObject();}
-        name=prefs.getString(scope+".last","");
-        if(!sets.has(name)) name="";
-        choose(name);
+        PackState state=new PackState(prefs);
+        owner=state.owner;scope=state.scope;savedSets=state.serialized;sets=state.packs;
+        choose(state.active,false);
         if(position>=0&&position<shown.size())grid.setSelectionFromTop(position,top);
     }
-    void choose(String set){
+    void choose(String set){choose(set,true);}
+    void choose(String set,boolean persist){
         if(filter.equals("В наборе"))selected.clear();
         name=set;verified=false;history=name.isEmpty()?null:new History(sets.optJSONObject(name));
-        prefs.edit().putString(scope+".last",name).apply();
+        if(persist)prefs.edit().putString(scope+".last",name).apply();
 
         if(set.isEmpty()&&(filter.equals("Новые")||filter.equals("В наборе")))filter="Все";
         apply();
@@ -421,6 +424,7 @@ final class Panel {
     void save()throws Exception{save(sets);}
     void save(JSONObject updated)throws Exception{
         synchronized(plugin){
+            if(savedSets==null)throw new Bot.Problem(0,"Не удалось прочитать историю. Запись отключена");
             if(closed||!savedSets.equals(prefs.getString(scope,"{}")))
                 throw new Bot.Problem(0,"История изменилась. Откройте плагин заново");
             String next=updated.toString();

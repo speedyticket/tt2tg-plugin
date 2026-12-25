@@ -6,9 +6,13 @@
 
 ### Избранное и кэш
 
-Менеджер модификации загружает один DEX. Заглушки в `api/` нужны только при компиляции. Внешний APK версии 2.49 работает отдельно. В API 3 нет отдельного метода чтения избранного.
+Менеджер модификации загружает один DEX. Заглушки в `api/` нужны только при компиляции. Внешнее приложение 2.49/2.50 работает отдельно. Загрузчик сверяет строку `tiktok` до запуска. `PluginContext.prefs()` привязан к ID плагина. В API 3 нет отдельного метода чтения избранного.
 
-Адаптер повторяет путь чтения данных из `BasicFavouriteStickerPageCell.U5` в целевой сборке. Он обращается к `getFavouriteStickersFlow()` через `X.085z.LLLLZI()`, получает текущее значение и сохраняет порядок первых вхождений. Для идентификации используется `StickerBase.id` или хеш стабильного URI. Оригиналы берутся из `currentImage()` с резервным источником в базовой модели. Миниатюры используются только для показа. Сначала откройте и прокрутите избранное в TikTok. Плагин не вызывает принудительную загрузку страниц и не отправляет стикеры в переписку. В 47.9.3 есть внутренние методы `refreshFavouriteStickers` и `loadMoreFavouriteStickers`. Первый использует состояние репозитория и параметры вызова панели. Второй зависит от продолжения Kotlin и состояния загрузки. У API 3 нет публичного контракта для пагинации или признака полной коллекции. Без проверки этих вызовов на устройстве плагин ограничен текущим снимком.
+В `targets.csv` собраны имена публичных классов и методов, зависящие от сборки. Адаптер читает текущий снимок `getFavouriteStickersFlow()` по пути `BasicFavouriteStickerPageCell.U5` (47.9.3) или `K6` (48.3.3). Внутренние имена могут измениться. Для неизвестной версии чтение отключено. Ошибки кэша допускают загрузку по HTTPS, ошибка определения аккаунта ограничивает кэш текущим окном. Панель, Telegram и диагностика доступны при ошибке чтения.
+
+Общая модель сохраняет порядок первых вхождений, `StickerBase.id` или хеш стабильного URI. Оригинал берётся из `currentImage()` с резервным источником в базовой модели. Плагин не запрашивает новые страницы и не отправляет стикеры в чаты.
+
+**Предложение для Plugin API.** Добавить в `PluginContext` асинхронный `favouriteStickers(callback)` со снимком загруженных элементов, признаком полноты и непрозрачным ключом аккаунта. Для каждого элемента нужны стабильный ID, ревизия и `openImage(preview)` с потоком байтов через загрузчик мода. При смене аккаунта старые ссылки на элементы должны становиться недействительными. Это позволит обойтись без внутренних имён и передачи подписанных URL.
 
 В памяти остаётся до 12 МиБ миниатюр. В приватном дисковом кэше хранятся миниатюры, файлы экспорта для сверки и недавние оригиналы общим объёмом до 96 МиБ. Ключ включает хеш текущего аккаунта, ID стикера и версию изображения. Если определить аккаунт не удалось, используется отдельная область для одного окна. Файлы заменяются атомарно и проверяются по контрольной сумме. Записи без обращений больше 14 дней удаляются при индексации или чтении. Одновременные запросы одного оригинала объединяются.
 
@@ -57,9 +61,13 @@ TT2TG загружает файлы по очереди и создаёт наб
 
 ### Favourites and caching
 
-The host loads a single DEX through its plugin manager. The compile-time stubs in `api/` are excluded from the package. The separate 2.49 APK is independent. There is no official favourites callback in API 3.
+The host loads a single DEX through its plugin manager. The compile-time stubs in `api/` are excluded from the package. The separate 2.49/2.50 companion app does not load TT2TG. The host checks the exact `tiktok` string before startup and scopes `PluginContext.prefs()` to the plugin ID. There is no official favourites callback in API 3.
 
-The adapter follows `BasicFavouriteStickerPageCell.U5` in the target APK. It reads `getFavouriteStickersFlow()` via `X.085z.LLLLZI()`, unwraps the current value and preserves first-seen order. It uses `StickerBase.id` or a digest of a stable image URI. It reads originals from `currentImage()` with a base image fallback. Thumbnails are display-only. Open and scroll favourites first. TT2TG never forces pagination or sends stickers to a chat. Version 47.9.3 contains internal `refreshFavouriteStickers` and `loadMoreFavouriteStickers` methods. They depend on repository state, panel parameters and a Kotlin continuation. API 3 provides no public pagination contract or completion signal. The plugin reads the current snapshot until safe pagination can be verified on a device.
+The public classes and methods that vary between builds are listed in `targets.csv`. The adapter reads the current `getFavouriteStickersFlow()` snapshot via the same path as `BasicFavouriteStickerPageCell.U5` (47.9.3) or `K6` (48.3.3). Internal names may change. Unknown versions disable reads. Cache failures fall back to HTTPS and failed account lookup limits caching to the current window. The UI, Telegram and diagnostics remain available if a read fails.
+
+The shared model preserves first-seen order and uses `StickerBase.id` or a digest of a stable URI. Originals come from `currentImage()` with a base image fallback. TT2TG never forces pagination or sends stickers to chats.
+
+**Proposed Plugin API.** Add an asynchronous `PluginContext.favouriteStickers(callback)` returning a snapshot of loaded items, a completeness flag and an opaque account key. Each item should expose a stable ID, a revision and `openImage(preview)` to stream bytes through the host loader. Invalidate old handles on account changes. This would eliminate the need for internal class names and signed URLs.
 
 The plugin keeps up to 12 MiB of decoded thumbnails in memory. A private 96 MiB disk cache holds thumbnails, exported files for comparison and recently used originals. Entries are scoped by a hash of the current account and identified by sticker ID and media revision. If account lookup fails, entries have a unique scope for that window. Files use atomic replacement and checksums. Old entries are removed after 14 days of inactivity on indexing or lookup. A shared fetch serves concurrent requests for the same original.
 
